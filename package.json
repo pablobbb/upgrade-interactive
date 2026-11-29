@@ -1,6 +1,6 @@
 {
   "name": "upgrade-interactive",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "An interactive dependency upgrader for npm projects, inspired by `yarn upgrade-interactive` (Yarn Berry / Yarn 4), with built-in vulnerability warnings.",
   "type": "module",
   "bin": {
@@ -20,7 +20,8 @@
     "test:unit": "node --test test/unit/*.test.mjs",
     "test:integration": "node test/app.test.mjs && node --test test/integration/*.test.mjs",
     "test": "npm run test:unit && npm run test:integration",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "check:sensitive": "node scripts/check-sensitive.mjs"
   },
   "engines": {
     "node": ">=18"
