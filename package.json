@@ -59,11 +59,11 @@
   "dependencies": {
     "ink": "^5.2.1",
     "react": "^18.3.1",
-    "semver": "^7.8.5"
+    "semver": "^7.8.6"
   },
   "devDependencies": {
     "@types/node": "^18.19.130",
-    "@types/react": "^18.3.31",
+    "@types/react": "^18.3.32",
     "@types/semver": "^7.8.0",
     "ink-testing-library": "^4.0.0",
     "string-width": "^7.2.0",
