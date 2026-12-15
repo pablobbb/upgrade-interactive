@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.3.1 — 2026-12-15
+
+### Fixed
+
+- **`ws` is past GHSA-37g9-w4hg-h9qr, but a locked install needs
+  `npm update ws`.** `ws` 8.0.0–8.22.2, which `ink` depends on, can be made to
+  exhaust memory through unbounded automatic pong responses (high severity).
+  `ink` accepts `ws ^8.18.0`, which already takes the fixed 8.23.0, so this
+  release adds no override. One here wouldn't reach you anyway, since npm applies
+  only the root project's `overrides`. Which `ws` you have depends on how you
+  installed:
+  - `npm i -g` resolves afresh, so installing this release gets a fixed `ws`. So
+    does reinstalling any 2.x, and installs made since 2026-11-12 already have one.
+  - As a dependency of a project with a lockfile, an older `ws` stays where it
+    is when you upgrade to 2.3.1, because the range it has to satisfy hasn't
+    changed. Run `npm update ws` in that project.
+
+  Measured on npm 11.13.0.
+
+### Changed
+
+- **`semver` 7.8.6 or later is required**, up from 7.8.5. It picks up 7.8.6's
+  rewrite of how whitespace inside a range is trimmed, which now uses a scanner
+  rather than a regular expression.
+
 ## 2.3.0 — 2026-11-29
 
 ### Added
