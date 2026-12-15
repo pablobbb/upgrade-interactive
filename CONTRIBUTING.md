@@ -3,6 +3,10 @@
 Thanks for helping out. This is a small project; the sections below cover the
 few things that are easy to get wrong.
 
+Everyone taking part agrees to the [code of conduct](CODE_OF_CONDUCT.md). To
+report a vulnerability, follow [SECURITY.md](SECURITY.md) rather than opening an
+issue.
+
 ## Getting set up
 
 ```sh
