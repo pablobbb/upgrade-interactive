@@ -140,6 +140,7 @@ trailing `**` and `!` exclusions — not `?`, `[a-z]`, `{a,b}` or a non-trailing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and capturing a run
 against a real project.
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## License
 
