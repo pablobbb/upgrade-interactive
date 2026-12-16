@@ -32,11 +32,25 @@ This applies to every task, not just "feature work". Concretely:
   the README" is a bug if the README doesn't say it.
 - The CLI `--help` text in `src/cli.js` and the README must never disagree —
   if you touch one, check the other.
+- `site/index.html` (the GitHub Pages landing page) summarizes the README: the
+  install command, Node floor, supported OSes, keybindings and what each key
+  does. If a change touches any of those, update the page too. Keep it a
+  summary that links to the README, never a second copy of Flags, Workspaces
+  or Notes.
 - If a change genuinely has no user-visible effect (pure refactor,
   test-only), state that explicitly in your summary instead of silently
   skipping the README check.
 
 Do not end a task with the README describing behavior the code no longer has.
+
+## Update the site — every release
+
+Whenever something ships (a version bump, tag or `npm publish`), re-read
+`site/index.html` against the README and the release's `CHANGELOG.md` entry,
+and update the page in the same release, before tagging. The page deploys from
+`main`, so a release that leaves it stale publishes a stale page. If the release
+changes nothing the page says, state that in your summary instead of silently
+skipping the check.
 
 ## Naming docs in `docs/`
 
