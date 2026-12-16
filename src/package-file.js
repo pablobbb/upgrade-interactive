@@ -50,6 +50,10 @@ export async function loadManifest(cwd) {
   const indentMatch = raw.match(/^[ \t]+/m);
   const indent = indentMatch ? indentMatch[0] : '  ';
   const trailingNewline = raw.endsWith('\n');
+  // A CRLF file stays CRLF when written back, or every line would change. The
+  // first line ending decides.
+  const firstNewline = raw.indexOf('\n');
+  const eol = firstNewline > 0 && raw[firstNewline - 1] === '\r' ? '\r\n' : '\n';
 
   /** @type {ManifestDescriptor[]} */
   const descriptors = [];
@@ -66,7 +70,7 @@ export async function loadManifest(cwd) {
 
   descriptors.sort((a, b) => a.name.localeCompare(b.name));
 
-  return { filePath, json, raw, indent, trailingNewline, descriptors };
+  return { filePath, json, raw, indent, trailingNewline, eol, descriptors };
 }
 
 /**
@@ -541,7 +545,9 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
   assertParentKeysApply(manifest.json, appliedOverrides);
   assertOverridesLanded(manifest.json, appliedOverrides);
 
-  const serialized = JSON.stringify(manifest.json, null, manifest.indent) + (manifest.trailingNewline ? '\n' : '');
+  const lf = JSON.stringify(manifest.json, null, manifest.indent) + (manifest.trailingNewline ? '\n' : '');
+  // JSON.stringify escapes newlines inside strings, so every '\n' here is a line ending.
+  const serialized = manifest.eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
   await writeFile(manifest.filePath, serialized, 'utf8');
 
   return { applied, overrides: appliedOverrides, removed, alreadyPresent };

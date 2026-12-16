@@ -71,6 +71,8 @@ export interface Manifest {
   raw: string;
   indent: string;
   trailingNewline: boolean;
+  /** The file's line ending, kept when the tool writes it back. */
+  eol: '\n' | '\r\n';
   descriptors: ManifestDescriptor[];
 }
 
