@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- **The report after `npm install` names your npm release, and words the route
+  by it.** For a pin npm didn't apply that lies outside what its dependents
+  declare:
+  - on a release whose `npm update` applies such a pin (10.8.2 to 10.9, 11.0 to
+    11.1, 11.14, 11.18 to 11.21, 12.2), it says to run `npm update`;
+  - on 11.2 to 11.13, whose `npm update` doesn't, it gives only the reinstall;
+  - on 11.15 to 11.17, where it depends on the tree, and on any release not
+    measured, it keeps the old "try `npm update`" wording.
+- **In a workspace repo, the report says when the install applied an older
+  override of yours** that wasn't in effect before, with how many copies moved to
+  it. On npm 11.19.1 and later, an install can do that to a stale pin and leave
+  two versions of the same package side by side.
+
 ### Fixed
 
 - **Windows: the tool couldn't start `npm install`.** It spawned `npm.cmd`

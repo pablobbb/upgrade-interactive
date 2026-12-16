@@ -45,7 +45,9 @@ Requires Node 18+ and an interactive terminal. Tested on Linux, macOS and Window
 
 On `Enter` it writes your choices to `package.json` and runs `npm install`. It
 then reads the lockfile npm wrote, and names any pin npm didn't apply, with the
-command that lands it, and anything still vulnerable.
+command that lands it on your npm release, and anything still vulnerable. In a
+workspace repo it also says when the install applied an older override of yours
+that wasn't in effect before.
 
 ## Controls
 
@@ -128,14 +130,17 @@ trailing `**` and `!` exclusions — not `?`, `[a-z]`, `{a,b}` or a non-trailing
 - **In a workspace repo, npm often doesn't apply a new override.** A package
   already in the lockfile that only a workspace depends on keeps its version, and
   on npm 11.2 to 11.17, apart from 11.14, so does one the same install adds. A
-  standalone project applies
-  overrides on its next `npm install`. After installing, the tool says which pins
-  didn't land. One inside what its dependents declare needs no pin: delete it and
-  run `npm update <pkg>`. One outside lands with `npm update` on some npm releases
-  and otherwise only with `rm -rf node_modules package-lock.json && npm install`,
-  which re-resolves every dependency. Both can also apply your older overrides
-  that weren't in effect, so the tool names those first. It reports all of this
-  rather than running it.
+  standalone project applies overrides on its next `npm install`. After
+  installing, the tool says which pins didn't land, and on which npm release. One
+  inside what its dependents declare needs no pin: delete it and run
+  `npm update <pkg>`. One outside lands with `npm update` on most npm releases,
+  but not on 11.2 to 11.13, where only
+  `rm -rf node_modules package-lock.json && npm install` applies it, re-resolving
+  every dependency. The tool words the route for your release, and hedges on one
+  it hasn't been measured on. Both routes, and the install itself, can also apply
+  your older overrides that weren't in effect: the tool names those first, and
+  says which ones the install did apply. It reports all of this rather than
+  running it.
 
 ## Contributing
 
