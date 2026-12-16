@@ -12,7 +12,7 @@ import path from 'node:path';
  * A platform-separated relative path as a POSIX one.
  * @param {string} relPath
  */
-function toPosix(relPath) {
+export function toPosix(relPath) {
   return relPath.split(path.sep).join('/');
 }
 

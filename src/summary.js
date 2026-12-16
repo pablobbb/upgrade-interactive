@@ -7,6 +7,7 @@ import semver from 'semver';
 
 import { TOGGLES } from './flags.js';
 import { INFO, CHILD, BECOMES } from './icons.js';
+import { toPosix } from './workspaces.js';
 
 /**
  * @import {
@@ -99,7 +100,8 @@ export function formatIgnoredConfigNote(project, resolved = {}) {
       (key) => typeof config[key] === 'boolean' && config[key] !== resolved[key]
     );
     if (keys.length === 0) continue;
-    ignored.push({ relPath: manifest.relPath || '', keys });
+    // POSIX on every platform, like every other path the tool prints.
+    ignored.push({ relPath: toPosix(manifest.relPath || ''), keys });
   }
   if (ignored.length === 0) return '';
 
