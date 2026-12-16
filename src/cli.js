@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import React from 'react';
 import { render } from 'ink';
-import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
@@ -11,6 +10,7 @@ import { loadProject, applyProject } from './package-file.js';
 import { loadInstalledVersions } from './lockfile.js';
 import { checkInstall } from './vulnerabilities.js';
 import { resolveToggles, parseWorkspaceOptions } from './flags.js';
+import { runNpm } from './npm.js';
 import {
   formatSummary, formatIgnoredConfigNote, formatInstallCheck, isMonorepoProject, manifestPathsOf,
 } from './summary.js';
@@ -237,20 +237,15 @@ async function reportInstall(rootDir, overrides, pins, vulns) {
  * @param {string} cwd
  * @returns {Promise<number | null>} npm's exit code, or null when it couldn't be started
  */
-function runNpmInstall(cwd) {
-  return new Promise(/** @param {(code: number | null) => void} resolve */ (resolve) => {
-    const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const child = spawn(npmCmd, ['install'], { cwd, stdio: 'inherit' });
-    child.on('exit', (code) => {
-      process.exitCode = code ?? 0;
-      resolve(code ?? 0);
-    });
-    child.on('error', () => {
-      process.stderr.write('Failed to run npm install. Run it manually to finish updating your lockfile.\n');
-      process.exitCode = 1;
-      resolve(null);
-    });
-  });
+async function runNpmInstall(cwd) {
+  const code = await runNpm(['install'], { cwd });
+  if (code === null) {
+    process.stderr.write('Failed to run npm install. Run it manually to finish updating your lockfile.\n');
+    process.exitCode = 1;
+    return null;
+  }
+  process.exitCode = code;
+  return code;
 }
 
 main().catch((err) => {

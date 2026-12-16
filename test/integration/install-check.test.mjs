@@ -10,22 +10,20 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import semver from 'semver';
+import { execNpm } from '../../src/npm.js';
 import { loadProject, applyProject } from '../../src/package-file.js';
 import { loadInstalledVersions } from '../../src/lockfile.js';
 import { checkInstall } from '../../src/vulnerabilities.js';
 import { present } from '../narrow.mjs';
 
-const exec = promisify(execFile);
 const env = { ...process.env, ASDF_NODEJS_VERSION: process.versions.node };
 /**
  * @param {string} cwd
  * @param {string[]} args
  */
-const npm = (cwd, args) => exec('npm', [...args, '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd, env, timeout: 120000 });
-const { stdout: npmVersion } = await exec('npm', ['--version'], { env });
+const npm = (cwd, args) => execNpm([...args, '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd, env, timeout: 120000 });
+const { stdout: npmVersion } = await execNpm(['--version'], { env });
 // Measured on npm 10.9.9, 11.9.0, 11.13.0 and 12.2.0: a new pin doesn't move a
 // locked copy that only a workspace reaches, and deleting the pin then running
 // `npm update` lands the newest version in range (field report, F1 and F2).

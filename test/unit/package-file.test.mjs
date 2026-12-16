@@ -75,6 +75,16 @@ describe('loadManifest', () => {
     assert.equal((await loadManifest(withoutNl)).trailingNewline, false);
   });
 
+  it('records whether the manifest uses CRLF line endings', async () => {
+    const crlf = await project({ 'package.json': '{\r\n  "name": "a"\r\n}\r\n' });
+    const lf = await project({ 'package.json': '{\n  "name": "a"\n}\n' });
+    const oneLine = await project({ 'package.json': '{}' });
+
+    assert.equal((await loadManifest(crlf)).eol, '\r\n');
+    assert.equal((await loadManifest(lf)).eol, '\n');
+    assert.equal((await loadManifest(oneLine)).eol, '\n');
+  });
+
   it('throws a helpful error when package.json is missing', async () => {
     const dir = await mkdtemp(path.join(tmpdir(), 'nui-pkg-'));
     tmpDirs.push(dir);
@@ -111,6 +121,19 @@ describe('applyUpgrades', () => {
 
     assert.equal(res.applied.length, 0);
     assert.equal(await readRaw(dir), original, 'file should be left untouched');
+  });
+
+  it('keeps a CRLF manifest CRLF, so only the changed lines differ', async () => {
+    const original = pkg({ dependencies: { chalk: '^4.0.0', zod: '^3.0.0' } }).replace(/\n/g, '\r\n');
+    const dir = await project({ 'package.json': original });
+
+    await applyUpgrades(await loadManifest(dir), new Map([['chalk', '^5.0.0']]), { minimist: '1.2.6' });
+
+    const raw = await readRaw(dir);
+    assert.equal(JSON.parse(raw).dependencies.chalk, '^5.0.0');
+    assert.doesNotMatch(raw, /[^\r]\n/, 'no bare LF');
+    assert.ok(raw.endsWith('}\r\n'), 'keeps the trailing CRLF');
+    assert.ok(raw.includes('"zod": "^3.0.0"\r\n'), 'an untouched line is unchanged');
   });
 
   it('adds a new npm override, creating the overrides block', async () => {
@@ -714,10 +737,11 @@ describe('loadProject', () => {
     // chalk appears in all three manifests — three distinct descriptors, not one.
     const chalk = proj.descriptors.filter((d) => d.name === 'chalk');
     assert.equal(chalk.length, 3);
+    // Ids and relPaths use POSIX separators on every platform (toPosix in src/workspaces.js).
     assert.deepEqual(chalk.map((d) => d.id).sort(), [
       '. dependencies chalk',
-      `${path.join('packages', 'a')} dependencies chalk`,
-      `${path.join('packages', 'b')} devDependencies chalk`,
+      'packages/a dependencies chalk',
+      'packages/b devDependencies chalk',
     ]);
     assert.deepEqual(new Set(proj.descriptors.map((d) => d.id)).size, proj.descriptors.length, 'ids are unique');
   });
@@ -745,7 +769,7 @@ describe('loadProject', () => {
     assert.ok(proj.discovered);
     assert.deepEqual(
       proj.discovered.map((w) => w.relPath),
-      ['.', path.join('packages', 'a'), path.join('packages', 'b')],
+      ['.', 'packages/a', 'packages/b'],
       'the discovered tree is untouched'
     );
   });
@@ -1011,7 +1035,7 @@ describe('applyProject', () => {
     const proj = await loadProject(dir);
 
     // Upgrade chalk only in workspace a.
-    const res = await applyProject(proj, new Map([[`${path.join('packages', 'a')} dependencies chalk`, '^5.0.0']]));
+    const res = await applyProject(proj, new Map([['packages/a dependencies chalk', '^5.0.0']]));
 
     assert.equal((await readJsonAt(dir, 'packages/a')).dependencies.chalk, '^5.0.0');
     assert.equal((await readJsonAt(dir, '.')).dependencies.chalk, '^4.0.0', 'root untouched');
@@ -1023,7 +1047,7 @@ describe('applyProject', () => {
         from: '^4.0.0',
         to: '^5.0.0',
         workspace: '@acme/a',
-        relPath: path.join('packages', 'a'),
+        relPath: 'packages/a',
       },
     ]);
   });
@@ -1033,8 +1057,9 @@ describe('applyProject', () => {
     const proj = await loadProject(dir);
     const before = await readRawAt(dir, 'packages/b');
 
-    await applyProject(proj, new Map([[`${path.join('packages', 'a')} dependencies lodash`, '^4.18.0']]));
+    await applyProject(proj, new Map([['packages/a dependencies lodash', '^4.18.0']]));
 
+    assert.equal((await readJsonAt(dir, 'packages/a')).dependencies.lodash, '^4.18.0', 'the selection was written');
     assert.equal(await readRawAt(dir, 'packages/b'), before, 'unchanged manifest is left byte-identical');
   });
 
@@ -1062,11 +1087,12 @@ describe('applyProject', () => {
     const proj = await loadProject(dir);
     await applyProject(proj, new Map([
       ['. dependencies chalk', '^5.0.0'],
-      [`${path.join('packages', 'a')} dependencies lodash`, '^4.18.0'],
+      ['packages/a dependencies lodash', '^4.18.0'],
     ]));
 
     const rootRaw = await readRawAt(dir, '.');
     const wsRaw = await readRawAt(dir, 'packages/a');
+    assert.equal(JSON.parse(wsRaw).dependencies.lodash, '^4.18.0', 'the workspace was rewritten');
     assert.ok(rootRaw.includes('\n\t"'), 'root keeps tabs');
     assert.equal(rootRaw.endsWith('\n'), false, 'root keeps no trailing newline');
     assert.ok(wsRaw.includes('\n  "'), 'workspace keeps 2-space indent');

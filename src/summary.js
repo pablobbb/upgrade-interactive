@@ -7,6 +7,7 @@ import semver from 'semver';
 
 import { TOGGLES } from './flags.js';
 import { INFO, CHILD, BECOMES } from './icons.js';
+import { toPosix } from './workspaces.js';
 
 /**
  * @import {
@@ -99,7 +100,8 @@ export function formatIgnoredConfigNote(project, resolved = {}) {
       (key) => typeof config[key] === 'boolean' && config[key] !== resolved[key]
     );
     if (keys.length === 0) continue;
-    ignored.push({ relPath: manifest.relPath || '', keys });
+    // POSIX on every platform, like every other path the tool prints.
+    ignored.push({ relPath: toPosix(manifest.relPath || ''), keys });
   }
   if (ignored.length === 0) return '';
 
@@ -192,9 +194,10 @@ export function formatSummary({
  * The routes are the ones measured on the 2026-11-04 field report's tree. A pin
  * inside every dependent's range needs no override: delete it and `npm update`
  * lands the fix, on every npm release measured. One outside a range lands with
- * `npm update` on npm 10.9 and 12.2 but not on npm 11, where only a full
- * reinstall applies it. Both of those can also apply older pins that aren't in
- * effect, so those are named first.
+ * `npm update` on most releases, but not on npm 11.2–11.13, nor on some trees
+ * 11.15–11.17, where only a full reinstall applies it
+ * (docs/2026-12-16-spike-npm-releases.md). Both of those can also apply older
+ * pins that aren't in effect, so those are named first.
  *
  * @param {InstallCheck} check
  */

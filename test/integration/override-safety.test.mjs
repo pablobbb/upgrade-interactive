@@ -5,9 +5,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import semver from 'semver';
+import { execNpm } from '../../src/npm.js';
 import { loadManifest, applyUpgrades } from '../../src/package-file.js';
 import { loadInstalledVersions } from '../../src/lockfile.js';
 import { computeVulnerabilities } from '../../src/vulnerabilities.js';
@@ -25,7 +24,6 @@ import { present } from '../narrow.mjs';
  * @typedef {{ version: string } & Record<string, string | null | undefined>} Copy
  */
 
-const exec = promisify(execFile);
 /** @type {string[]} */
 const dirs = [];
 afterEach(async () => {
@@ -43,7 +41,7 @@ const writeJson = (file, value) => writeFile(file, JSON.stringify(value, null, 2
  * @param {string[]} args
  */
 async function npm(cwd, args) {
-  await exec('npm', args, {
+  await execNpm(args, {
     cwd, env: { ...process.env, ASDF_NODEJS_VERSION: process.versions.node }, timeout: 120000,
   });
 }
@@ -54,7 +52,7 @@ const install = (cwd) => npm(cwd, ['install', '--package-lock-only', '--ignore-s
 // override keys for one parent changed between releases, so an assertion about
 // that behaviour only runs on the releases it was measured on
 // (docs/2026-10-11-spike-override-keys.md). The tool's own refusals hold on all.
-const { stdout: npmVersion } = await exec('npm', ['--version'], {
+const { stdout: npmVersion } = await execNpm(['--version'], {
   env: { ...process.env, ASDF_NODEJS_VERSION: process.versions.node },
 });
 /** @param {string} version */

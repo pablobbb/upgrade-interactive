@@ -68,7 +68,7 @@ describe('workspaces — end-to-end round-trip', () => {
 
     const project = await loadProject(root);
     // Pick the upgrade for lodash in workspace a only, addressed by its id.
-    const id = `${path.join('packages', 'a')} dependencies lodash`;
+    const id = 'packages/a dependencies lodash';
     const res = await applyProject(project, new Map([[id, '^4.18.0']]));
 
     assert.deepEqual(res.applied, [
@@ -78,7 +78,7 @@ describe('workspaces — end-to-end round-trip', () => {
         from: '^4.17.0',
         to: '^4.18.0',
         workspace: '@acme/a',
-        relPath: path.join('packages', 'a'),
+        relPath: 'packages/a',
       },
     ]);
     assert.equal(JSON.parse(await readManifest(root, 'packages/a')).dependencies.lodash, '^4.18.0');
@@ -90,7 +90,7 @@ describe('workspaces — end-to-end round-trip', () => {
     const root = await scaffoldMonorepo();
     const project = await loadProject(root);
 
-    const id = `${path.join('packages', 'a')} dependencies lodash`;
+    const id = 'packages/a dependencies lodash';
     await applyProject(project, new Map([[id, '^4.18.0']]), { minimist: '1.2.6' });
 
     assert.equal(JSON.parse(await readManifest(root, 'packages/a')).dependencies.lodash, '^4.18.0');

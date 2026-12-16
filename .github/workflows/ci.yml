@@ -6,20 +6,62 @@ on:
     branches: [main]
 
 jobs:
+  # Every Node version on Linux; Windows and macOS at the two ends of the range.
+  # What differs between operating systems is paths, line endings and how npm is
+  # started, not the Node minor.
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }}, Node ${{ matrix.node-version }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node-version: [18, 20, 22, 24, 26]
+        include:
+          - { os: windows-latest, node-version: 18 }
+          - { os: windows-latest, node-version: 26 }
+          - { os: macos-latest, node-version: 18 }
+          - { os: macos-latest, node-version: 26 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
           cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm run test
+
+  # npm releases that treat overrides differently from the ones the matrix above
+  # gets (docs/2026-12-16-spike-npm-releases.md): 11.13.0 ignores a pin in
+  # `npm update` and on a dependency added in the same install, and 12 changes
+  # defaults such as `allow-remote`. A separate job, because an `include` entry
+  # with an `npm` key would merge into the Ubuntu Node 24 job instead of adding one.
+  npm-releases:
+    name: test (npm ${{ matrix.npm }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        npm: ['11.13.0', '12.2.3']
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Use npm ${{ matrix.npm }}
+        run: npm install -g npm@${{ matrix.npm }}
 
       - name: Install dependencies
         run: npm ci
@@ -31,10 +73,10 @@ jobs:
   typecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Use Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -53,14 +95,17 @@ jobs:
   sensitive-data:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Use Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
+          # This job holds a secret and installs nothing, so it never caches
+          # (setup-node's own advice for jobs with sensitive data).
+          package-manager-cache: false
 
       - name: Tracked files
         run: npm run check:sensitive
