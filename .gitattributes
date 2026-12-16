@@ -1,0 +1,4 @@
+# Check text files out with LF everywhere. Git on Windows converts to CRLF on
+# checkout by default, and the tests compare files byte for byte.
+* text=auto eol=lf
+*.png binary
