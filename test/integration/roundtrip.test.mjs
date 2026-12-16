@@ -25,8 +25,8 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, access } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
 import path from 'node:path';
+import { execNpm } from '../../src/npm.js';
 import { applyUpgrades } from '../../src/package-file.js';
 import {
   FIXTURES_DIR,
@@ -40,30 +40,29 @@ import {
 
 /** @import { RegistrySnapshot } from '../fixture-helpers.mjs' */
 
-/** @param {string} cwd */
-function runNpmInstall(cwd) {
-  return new Promise(/** @param {(result: { ran: boolean, code: number | string | null | undefined, output: string }) => void} resolve */ (resolve) => {
-    execFile(
-      'npm',
-      ['install', '--package-lock-only', '--no-audit', '--no-fund'],
-      // ASDF_NODEJS_VERSION lets npm's shim resolve under a version manager; the
-      // staged dir also carries a .tool-versions. Both are harmless in CI.
-      { cwd, env: { ...process.env, ASDF_NODEJS_VERSION: process.versions.node }, timeout: 120000 },
-      (error, stdout, stderr) => {
-        const output = `${stdout}\n${stderr}`;
-        // Distinguish "npm ran and exited non-zero" (a real rejection) from "npm
-        // never ran" (not on PATH, killed by timeout). A non-zero *exit* sets a
-        // numeric error.code; a spawn/timeout failure sets a string code
-        // ('ENOENT') or none. Without this split, a code-less `rejected` fixture
-        // would pass just because npm was missing — a false green.
-        if (error && typeof error.code !== 'number') {
-          resolve({ ran: false, code: null, output: `${error.message}\n${output}` });
-          return;
-        }
-        resolve({ ran: true, code: error ? error.code : 0, output });
-      }
-    );
-  });
+/**
+ * @param {string} cwd
+ * @returns {Promise<{ ran: boolean, code: number | string | null | undefined, output: string }>}
+ */
+async function runNpmInstall(cwd) {
+  try {
+    // ASDF_NODEJS_VERSION lets npm's shim resolve under a version manager; the
+    // staged dir also carries a .tool-versions. Both are harmless in CI.
+    const { stdout, stderr } = await execNpm(['install', '--package-lock-only', '--no-audit', '--no-fund'], {
+      cwd, env: { ...process.env, ASDF_NODEJS_VERSION: process.versions.node }, timeout: 120000,
+    });
+    return { ran: true, code: 0, output: `${stdout}\n${stderr}` };
+  } catch (err) {
+    const error = /** @type {{ code?: unknown, message: string, stdout?: string, stderr?: string }} */ (err);
+    const output = `${error.stdout ?? ''}\n${error.stderr ?? ''}`;
+    // Distinguish "npm ran and exited non-zero" (a real rejection) from "npm
+    // never ran" (not on PATH, killed by timeout). A non-zero *exit* sets a
+    // numeric error.code; a spawn/timeout failure sets a string code
+    // ('ENOENT') or none. Without this split, a code-less `rejected` fixture
+    // would pass just because npm was missing — a false green.
+    if (typeof error.code !== 'number') return { ran: false, code: null, output: `${error.message}\n${output}` };
+    return { ran: true, code: error.code, output };
+  }
 }
 
 /** @param {string} file */

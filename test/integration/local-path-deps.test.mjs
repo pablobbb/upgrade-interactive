@@ -14,10 +14,10 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { execNpm } from '../../src/npm.js';
 import { loadInstalledVersions } from '../../src/lockfile.js';
 import { computeVulnerabilities } from '../../src/vulnerabilities.js';
 import { loadProject } from '../../src/package-file.js';
@@ -29,21 +29,22 @@ afterEach(async () => {
   for (const dir of tmpDirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-/** @param {string} cwd */
-function runNpm(cwd) {
-  return new Promise(/** @param {(result: { ran: boolean, ok: boolean, output: string }) => void} resolve */ (resolve) => {
-    execFile(
-      'npm',
-      ['install', '--package-lock-only', '--no-audit', '--no-fund'],
-      { cwd, env: { ...process.env, ASDF_NODEJS_VERSION: process.versions.node }, timeout: 120000 },
-      (error, stdout, stderr) => {
-        // A spawn failure (npm missing, timeout) has a non-numeric code — report
-        // it as "never ran" so a missing npm can't pass as a green result.
-        const ran = !error || typeof error.code === 'number';
-        resolve({ ran, ok: !error, output: `${stdout}\n${stderr}` });
-      }
-    );
-  });
+/**
+ * @param {string} cwd
+ * @returns {Promise<{ ran: boolean, ok: boolean, output: string }>}
+ */
+async function runNpm(cwd) {
+  try {
+    const { stdout, stderr } = await execNpm(['install', '--package-lock-only', '--no-audit', '--no-fund'], {
+      cwd, env: { ...process.env, ASDF_NODEJS_VERSION: process.versions.node }, timeout: 120000,
+    });
+    return { ran: true, ok: true, output: `${stdout}\n${stderr}` };
+  } catch (err) {
+    const error = /** @type {{ code?: unknown, stdout?: string, stderr?: string }} */ (err);
+    // A spawn failure (npm missing, timeout) has a non-numeric code — report
+    // it as "never ran" so a missing npm can't pass as a green result.
+    return { ran: typeof error.code === 'number', ok: false, output: `${error.stdout ?? ''}\n${error.stderr ?? ''}` };
+  }
 }
 
 // A single-package app depending on a local ./lib, which in turn depends on a
