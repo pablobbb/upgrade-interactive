@@ -396,10 +396,11 @@ function markPinRefusals(name, instances, overrides, packages) {
  *
  * Only *workspace* projects keep this state: a standalone project applies the
  * new mandate on its next `npm install` (docs/2026-08-26-spike-reresolve.md), so
- * callers scope the warning accordingly. In a workspace, measured on npm 10.9.9
- * through 12.2.0, a locked copy that only workspaces reach keeps its version, and
- * on npm 11 so does one the same install adds (docs/2026-11-04-field-report.md,
- * F1). A copy the root also reaches does move.
+ * callers scope the warning accordingly. In a workspace, measured on npm 10.8.2
+ * through 12.2.3, a locked copy that only workspaces reach keeps its version, and
+ * on npm 11.2–11.13 and 11.15–11.17 so does one the same install adds
+ * (docs/2026-11-04-field-report.md, F1; docs/2026-12-16-spike-npm-releases.md,
+ * section 1). A copy the root also reaches does move.
  *
  * Returns Map<topLevelOverrideKey, { mandates: [{ name, mandated, found }] }>,
  * keyed so `collectRemovableOverrides` can gate on it directly. `found` lists
@@ -528,9 +529,10 @@ function unappliedOverrides(packages, overrides) {
  * rather than predicting it.
  *
  * - `notLanded`: each of this run's pins with copies still *below* it. A copy
- *   above its pin isn't held back by anything: npm 11's `npm update` lands on the
- *   newest version in range, past the pin (F2). Bundled copies are left out, since
- *   npm never applies an override inside a bundle.
+ *   above its pin isn't held back by anything: on npm 11.2–11.13, and on some trees
+ *   11.15–11.17, `npm update` lands on the newest version in range, past the pin
+ *   (F2; docs/2026-12-16-spike-npm-releases.md, sections 1 and 2). Bundled copies
+ *   are left out, since npm never applies an override inside a bundle.
  * - `stale`: older overrides the lockfile doesn't reflect either. Listed only when
  *   there is a gap, because the ways to close one (a reinstall, or `npm update` on
  *   some releases) also apply these, and in the field report would have lowered

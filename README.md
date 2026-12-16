@@ -127,7 +127,8 @@ trailing `**` and `!` exclusions — not `?`, `[a-z]`, `{a,b}` or a non-trailing
   the tool doesn't write one yet. npm applies it like any other override.
 - **In a workspace repo, npm often doesn't apply a new override.** A package
   already in the lockfile that only a workspace depends on keeps its version, and
-  on npm 11 so does one the same install adds. A standalone project applies
+  on npm 11.2 to 11.17, apart from 11.14, so does one the same install adds. A
+  standalone project applies
   overrides on its next `npm install`. After installing, the tool says which pins
   didn't land. One inside what its dependents declare needs no pin: delete it and
   run `npm update <pkg>`. One outside lands with `npm update` on some npm releases
