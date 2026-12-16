@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Windows: the tool couldn't start `npm install`.** It spawned `npm.cmd`
+  directly, which Node has refused without a shell since its April 2024 security
+  releases (18.20.2, 20.12.2 and 22). It now runs the `npm-cli.js` beside the
+  first `npm.cmd` on `PATH`, so the npm your terminal runs, and goes through
+  `cmd.exe` only when that `npm.cmd` is a shim with nothing beside it.
+- **A CRLF `package.json` stays CRLF.** The tool kept a manifest's indentation
+  and trailing newline but wrote every line ending as LF, so every line of a CRLF
+  file changed.
+- **The README blamed all of npm 11** for leaving a new override unapplied on a
+  dependency the same install adds. Measured on every npm 11 minor, that's 11.2
+  to 11.17, apart from 11.14.
+
+### Changed
+
+- CI also runs on Windows and macOS, and on npm 11.13.0 and 12.2.3.
+
 ## 2.3.1 — 2026-12-15
 
 ### Fixed
