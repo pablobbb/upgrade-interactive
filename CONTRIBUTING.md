@@ -23,7 +23,10 @@ CI runs `npm test` on Node 18, 20, 22, 24 and 26 on Linux, on Node 18 and 26 on
 Windows and macOS, and on npm 11.13.0 and 12.2.3, which behave differently from
 the npm releases Node ships (`docs/2026-12-16-spike-npm-releases.md`). The package declares
 `engines.node >= 18`, so don't reach for syntax or APIs newer than that. Start npm
-through `src/npm.js`, never with `spawn('npm')`: on Windows that fails.
+through `src/npm.js`, never with `spawn('npm')`: on Windows that fails. Build
+expected paths and workspace ids with `/`, not `path.join`: the tool uses `/` on
+every platform, and `path.join` gives `\` on Windows. A macOS job is sometimes
+cancelled before it starts, when GitHub has no runner free; re-run it.
 
 Types are JSDoc in the `.js` sources, checked by `tsc` under `strict`. There is
 no build step: the package ships `src/` as written. Shapes shared between

@@ -1,7 +1,8 @@
 # Plan: every OS, how npm behaves, and agent mode (2.x)
 
-Status: **Phase 0 in progress** on `bugfix/cross-platform-ci`. Written 2026-12-16 and rescoped the same
-day: 2.x carries everything except the new TUI experience, which is v3 (last section).
+Status: **Phase 0 done** on `bugfix/cross-platform-ci`, apart from 0.5 (deferred). Phase 1 is next.
+Written 2026-12-16 and rescoped the same day: 2.x carries everything except the new TUI experience, which
+is v3 (last section).
 Evidence: `docs/2026-12-16-spike-npm-releases.md` (the spike).
 Line references are to `main` @ `ec49666` (2.3.1).
 Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in the logic of
@@ -65,8 +66,9 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
 5. **A re-install is a route to preview, never default advice.** On the field report's tree it crashes npm
    10, changes about 600 entries, and brings in an advisory through `nx` (spike, section 4).
 6. **The tool never adds `--allow-remote=all` on its own** (npm 12, spike section 4).
-7. **Windows and macOS run at the two ends of the Node range,** with every version on Ubuntu (open
-   question 1).
+7. **Windows and macOS run at the two ends of the Node range,** with every version on Ubuntu. macOS
+   stays in the PR checks even though GitHub's macOS arm64 runners were short of capacity on
+   2026-12-16, cancelling jobs before they started. Re-run a cancelled job.
 8. **Node 18 stays the floor.**
    - Every dependency supports it today, and nothing the tool does needs a newer Node.
    - The floor rises only when something forces it. Ink 6 needs Node 20, and Ink 7 and 8 need 22, so if
@@ -90,7 +92,7 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
   for both are free for a public repo.
   - **The matrix.** Keep every Node version on Ubuntu, and add Windows and macOS at the two ends of the
     supported range. Bugs that depend on the OS come from paths, line endings and starting processes, not
-    from a Node minor, so the ends are enough: four more jobs (open question 1).
+    from a Node minor, so the ends are enough: four more jobs (decision 7).
 
     ```yaml
     test:
@@ -137,6 +139,11 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
     `src/package-file.js:25`), but that code has never run there. The first green run is the evidence, and
     anything it finds gets fixed in this phase. Windows installs are slow, so give the job a
     `timeout-minutes`.
+  - **What the first Windows run found:** the same 4 of 536 unit tests on Node 18 and 26, all about path
+    separators. Three tests built expected ids and paths with `path.join`, while the code uses `/`
+    everywhere. Two more passed on Windows only because their selection matched nothing; they now also
+    assert the write. One was a real bug: `formatIgnoredConfigNote` printed `packages\api/package.json`.
+    The npm start-up fix itself passed first time.
   - **Docs:**
     - **With the change:** CONTRIBUTING, "Getting set up", lists what CI runs, and says
       `scripts/capture-run.sh` needs a POSIX shell (Git Bash or WSL on Windows).
@@ -339,17 +346,14 @@ green; README, `--help` and CHANGELOG re-read against the change; a capture run 
 
 ## Open questions
 
-1. **Windows and macOS CI**: the two ends of the Node range (four more jobs, recommended), or every Node
-   version on all three (ten more)? Both are free on a public repo. The full matrix costs wall time, and
-   more chances of a live-registry flake per run.
-2. **On releases that ignore pins (11.2–11.13), should the advice also suggest
+1. **On releases that ignore pins (11.2–11.13), should the advice also suggest
    `npx npm@11.21.3 update <names>`?**
    - **For:** on the field report's tree, every later release's `npm update` landed the pins in a
      lockfile 11.13.0 wrote.
    - **Against:** it writes the lockfile with another npm, and a project's `devEngines.packageManager` can
      refuse it.
-3. **The `EALLOWREMOTE` retry**: ask each time, or a setting?
-4. **The TUI's `--preview` in 2.6.0**: text in the confirm prompt as planned, or nothing in the TUI until
+2. **The `EALLOWREMOTE` retry**: ask each time, or a setting?
+3. **The TUI's `--preview` in 2.6.0**: text in the confirm prompt as planned, or nothing in the TUI until
    v3's screen?
 
 ## v3: the new UX only (not in this plan)

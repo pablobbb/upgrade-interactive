@@ -22,7 +22,7 @@ npm install -g upgrade-interactive
 nui
 ```
 
-Requires Node 18+ and an interactive terminal.
+Requires Node 18+ and an interactive terminal. Tested on Linux, macOS and Windows.
 
 ## What it does
 
