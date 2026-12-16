@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { computeVulnerabilities, checkInstall } from '../../src/vulnerabilities.js';
+import { computeVulnerabilities, checkInstall, staleOverrides, staleOverridesApplied } from '../../src/vulnerabilities.js';
 import { defaultOverrideSelection, isPinBlocked } from '../../src/override-select.js';
 import { vulnFixture } from '../typed-fixtures.mjs';
 import { present } from '../narrow.mjs';
@@ -1205,5 +1205,42 @@ describe('computeVulnerabilities — the global picker never starts below your p
 
   it('leaves the list alone without a pin', async () => {
     assert.deepEqual((await qs({})).safeVersions, ['6.16.1', '6.16.2', '6.17.1']);
+  });
+});
+
+describe('staleOverrides and staleOverridesApplied', () => {
+  // The 2026-11-04 field report's vue pin, cut down: the root pins vue 3.5.43
+  // while the lockfile has 3.5.44, and this run writes a pin for qs.
+  /** @param {LockPackages} [extra] */
+  const tree = (extra = {}) => /** @type {LockPackages} */ ({
+    '': {},
+    'packages/a': { name: '@acme/a', version: '1.0.0', dependencies: { vue: '^3.5.0', 'co-body': '6.2.0' } },
+    'node_modules/@acme/a': { link: true },
+    'node_modules/vue': { version: '3.5.44' },
+    'node_modules/co-body': { version: '6.2.0', dependencies: { qs: '^6.5.2' } },
+    'node_modules/qs': { version: '6.16.0' },
+    ...extra,
+  });
+  const overrides = { vue: '3.5.43', qs: '6.17.1' };
+  const pins = [{ name: 'qs', to: '6.17.1' }];
+
+  it("lists the older overrides not in effect, leaving out this run's own pins", () => {
+    assert.deepEqual(staleOverrides(tree(), overrides, pins), [{ name: 'vue', parent: null, pin: '3.5.43', installed: ['3.5.44'] }]);
+  });
+
+  // npm 11.19.1 and later nested the old pin under workspaces (spike, section 5).
+  it('names a stale override the install acted on, with its copies before and after', () => {
+    const before = tree();
+    const after = tree({ 'packages/a/node_modules/vue': { version: '3.5.43' } });
+
+    assert.deepEqual(staleOverridesApplied(staleOverrides(before, overrides, pins), before, after), [
+      { name: 'vue', parent: null, pin: '3.5.43', installed: ['3.5.44'], before: 0, after: 1 },
+    ]);
+  });
+
+  it('says nothing when the install left them alone', () => {
+    const before = tree();
+
+    assert.deepEqual(staleOverridesApplied(staleOverrides(before, overrides, pins), before, tree()), []);
   });
 });

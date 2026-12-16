@@ -12,6 +12,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import semver from 'semver';
 
 /** @import { ChildProcess } from 'node:child_process' */
 
@@ -134,4 +135,47 @@ export async function execNpm(args, options = {}) {
     maxBuffer: 64 * 1024 * 1024,
     windowsVerbatimArguments: how.windowsVerbatimArguments,
   });
+}
+
+/**
+ * The version of the npm the tool runs, or null when npm can't be started or
+ * prints something else.
+ *
+ * @param {{ cwd?: string }} [options]
+ * @returns {Promise<string | null>}
+ */
+export async function npmVersion(options = {}) {
+  try {
+    const { stdout } = await execNpm(['--version'], { cwd: options.cwd, timeout: 30000 });
+    return semver.valid(stdout.trim());
+  } catch {
+    return null;
+  }
+}
+
+// Whether `npm update <name>` applies an override that lies outside the range
+// its dependents declare, by release. Measured on every npm 11 minor, 10.8.2,
+// 10.9.9 and 12.2 (docs/2026-12-16-spike-npm-releases.md, sections 1 and 2).
+// 11.15–11.17 ignored such a pin on a small workspace fixture and applied it on
+// a real tree, so they depend on the tree. Anything not measured is unknown,
+// never assumed to apply.
+/** @type {[string, 'yes' | 'no' | 'tree'][]} */
+const UPDATE_APPLIES_PINS = [
+  ['>=10.8.2 <10.10.0', 'yes'],
+  ['>=11.0.0 <11.2.0', 'yes'],
+  ['>=11.2.0 <11.14.0', 'no'],
+  ['>=11.14.0 <11.15.0', 'yes'],
+  ['>=11.15.0 <11.18.0', 'tree'],
+  ['>=11.18.0 <11.22.0', 'yes'],
+  ['>=12.2.0 <12.3.0', 'yes'],
+];
+
+/**
+ * @param {string | null | undefined} version
+ * @returns {'yes' | 'no' | 'tree' | 'unknown'}
+ */
+export function npmUpdateAppliesPins(version) {
+  if (!version || !semver.valid(version)) return 'unknown';
+  const row = UPDATE_APPLIES_PINS.find(([range]) => semver.satisfies(version, range));
+  return row ? row[1] : 'unknown';
 }
