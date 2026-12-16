@@ -143,7 +143,8 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
     - **Once every job is green:** README **Install / run** says "Requires Node 18+ and an interactive
       terminal. Tested on Linux, macOS and Windows." Not before: the README-sync rule applies to claims
       too.
-- **0.5 Optional: keep the spike's scorer.** Commit it as `scripts/score-capture.mjs`. It scores direct
+- **0.5 Deferred, not dropped: keep the spike's scorer.** Left out of the Phase 0 PR on 2026-12-16, to
+  ship later. Commit it as `scripts/score-capture.mjs`. It scores direct
   advisories by the capture's own audit data, pins by node's lookup, the lockfile diff, and edges outside
   their range. The next field report then scores routes the same way. Add it to CONTRIBUTING, "Analyzing
   one".
