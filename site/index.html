@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>upgrade-interactive</title>
+  <meta name="description" content="An interactive dependency upgrader for npm, inspired by yarn upgrade-interactive, with vulnerability warnings and one-key npm overrides.">
+  <meta property="og:title" content="upgrade-interactive">
+  <meta property="og:description" content="Pick npm upgrades from a Current / Range / Latest table, see vulnerabilities, and pin safe versions with one key.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://raw.githubusercontent.com/pablobbb/upgrade-interactive/main/assets/screenshot.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="color-scheme" content="dark light">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231b1b26'/%3E%3Cpath d='M11 8l9 8-9 8' fill='none' stroke='%2389dceb' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <style>
+    /* Palette taken from the TUI itself (assets/screenshot.png). */
+    :root {
+      --bg: #14141d;
+      --bg-raised: #1b1b26;
+      --line: #2c2c3c;
+      --text: #d9dcef;
+      --muted: #8c8fa8;
+      --lavender: #b4befe;
+      --cyan: #89dceb;
+      --green: #a6e3a1;
+      --pink: #f38ba8;
+      --amber: #e0af68;
+      --accent: var(--cyan);
+      --shadow: 0 30px 80px -20px rgb(0 0 0 / 0.6);
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Code", Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f6f5f1;
+        --bg-raised: #ffffff;
+        --line: #dedbd2;
+        --text: #1d1d27;
+        --muted: #62647a;
+        --lavender: #5b5fc7;
+        --cyan: #0b7a8f;
+        --green: #2f7d32;
+        --pink: #c2335d;
+        --amber: #9a5f00;
+        --shadow: 0 30px 60px -25px rgb(20 20 40 / 0.35);
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font: 400 1.0625rem/1.6 var(--sans);
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration-color: var(--muted); text-underline-offset: 0.2em; }
+    a:hover { color: var(--accent); text-decoration-color: currentColor; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+    code, kbd, .mono { font-family: var(--mono); }
+
+    .wrap { width: 100%; max-width: 68rem; margin: 0 auto; padding: 0 16px; }
+    @media (min-width: 40rem) { .wrap { padding: 0 32px; } }
+
+    /* Top bar */
+    header.top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.5rem; }
+    .wordmark { font: 600 0.95rem var(--mono); text-decoration: none; display: inline-flex; gap: 0.5ch; }
+    .wordmark span { color: var(--cyan); }
+    nav.links { display: flex; gap: 1.25rem; font-size: 0.95rem; }
+    nav.links a { text-decoration: none; color: var(--muted); }
+    nav.links a:hover { color: var(--text); }
+
+    /* Hero */
+    .hero { padding-block: 3.5rem 2.5rem; }
+    .hero > * { max-width: 46rem; }
+    .hero h1 {
+      font: 650 clamp(2.1rem, 5.5vw, 3.6rem)/1.08 var(--sans);
+      letter-spacing: -0.025em;
+      margin: 0 0 1.25rem;
+      text-wrap: balance;
+    }
+    .hero h1 em { font-style: normal; color: var(--lavender); }
+    .hero p.lede { font-size: 1.2rem; color: var(--muted); margin: 0 0 2rem; max-width: 38rem; text-wrap: pretty; }
+    .hero p.lede strong { color: var(--text); font-weight: 600; }
+
+    .install {
+      display: inline-flex; align-items: stretch; max-width: 100%;
+      border: 1px solid var(--line); border-radius: 10px; background: var(--bg-raised);
+      font: 500 1rem var(--mono);
+    }
+    .install code { padding: 0.85rem 1.1rem; white-space: nowrap; overflow-x: auto; min-width: 0; }
+    .install code::before { content: "$ "; color: var(--muted); }
+    .install button {
+      font: inherit; font-size: 0.85rem; color: var(--muted); background: none; cursor: pointer;
+      border: 0; border-left: 1px solid var(--line); padding: 0 1rem; border-radius: 0 10px 10px 0;
+      min-width: 5.5rem;
+    }
+    .install button:hover { color: var(--text); }
+    .install button[data-done] { color: var(--green); }
+    .facts { margin: 1rem 0 0; font-size: 0.9rem; color: var(--muted); }
+    .facts code { font-size: 0.85em; color: var(--text); white-space: nowrap; }
+
+    /* Screenshot */
+    figure.shot { margin-top: 0; margin-bottom: 5rem; }
+    figure.shot img {
+      display: block; width: 100%; height: auto;
+      border-radius: 12px; box-shadow: var(--shadow);
+      aspect-ratio: 1870 / 1144;
+      background: #1b1b26;
+    }
+
+    /* Keys-as-features */
+    section h2 {
+      font: 600 0.8rem var(--mono); text-transform: uppercase; letter-spacing: 0.12em;
+      color: var(--muted); margin: 0 0 1.5rem;
+    }
+    .keys { list-style: none; margin: 0 0 5rem; padding: 0; border-top: 1px solid var(--line); }
+    .keys li {
+      display: grid; grid-template-columns: 7.5rem 1fr; gap: 0.5rem 2rem;
+      padding-block: 1.5rem; border-bottom: 1px solid var(--line);
+    }
+    @media (max-width: 34rem) { .keys li { grid-template-columns: 1fr; } }
+    .keys .k { display: flex; gap: 0.4rem; align-items: flex-start; flex-wrap: wrap; }
+    kbd {
+      display: inline-block; min-width: 2.1em; padding: 0.2em 0.55em; text-align: center;
+      font-size: 0.9rem; font-weight: 600; line-height: 1.4;
+      border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 6px;
+      background: var(--bg-raised); color: var(--cyan);
+    }
+    .keys h3 { font-size: 1.1rem; font-weight: 600; margin: 0 0 0.3rem; }
+    .keys p { margin: 0; color: var(--muted); max-width: 40rem; }
+    .keys p code { font-size: 0.88em; color: var(--text); }
+    .v-cur { color: var(--lavender); }
+    .v-rng { color: var(--amber); }
+    .v-lat { color: var(--pink); }
+    .v-ok  { color: var(--green); }
+
+    /* Reference links */
+    .ref { margin-bottom: 5rem; }
+    .ref p { margin: 0 0 1.25rem; color: var(--muted); max-width: 40rem; }
+    .ref ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.6rem; }
+    .ref ul a {
+      display: inline-block; padding: 0.5rem 0.9rem; border: 1px solid var(--line); border-radius: 8px;
+      text-decoration: none; font-size: 0.95rem;
+    }
+    .ref ul a:hover { border-color: var(--accent); }
+
+    footer { border-top: 1px solid var(--line); padding-block: 2rem 3rem; color: var(--muted); font-size: 0.9rem; }
+    footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .install button { transition: color 0.15s; }
+      .ref ul a { transition: border-color 0.15s; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top wrap">
+    <a class="wordmark" href="./" aria-label="upgrade-interactive home"><span aria-hidden="true">❯</span>upgrade-interactive</a>
+    <nav class="links" aria-label="Project links">
+      <a href="https://github.com/pablobbb/upgrade-interactive">GitHub</a>
+      <a href="https://www.npmjs.com/package/upgrade-interactive">npm</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <h1>Upgrade npm dependencies <em>without leaving the keyboard.</em></h1>
+      <p class="lede">
+        Choose a version for each package from a Current / Range / Latest table, like
+        <code>yarn upgrade-interactive</code>. It also shows <strong>vulnerabilities</strong>
+        and pins safe versions with npm <strong><code>overrides</code></strong>, one key per fix.
+      </p>
+      <div class="install">
+        <code id="cmd">npx upgrade-interactive</code>
+        <button type="button" id="copy" aria-describedby="cmd">Copy</button>
+      </div>
+      <p class="facts">Node 18+ · Linux, macOS and Windows · or <code>npm i -g upgrade-interactive</code> and run <code>nui</code></p>
+    </section>
+
+    <figure class="shot wrap">
+      <img src="screenshot.png" width="1870" height="1144"
+           alt="upgrade-interactive in a terminal: packages listed with Current, Range and Latest columns, a high-severity advisory under axios, a minimist row offering an override from 1.2.5 to 1.2.6, and an unused override for glob-parent.">
+    </figure>
+
+    <section class="wrap" aria-labelledby="how">
+      <h2 id="how">How it works</h2>
+      <ul class="keys">
+        <li>
+          <div class="k"><kbd>←</kbd><kbd>→</kbd></div>
+          <div>
+            <h3>Choose a version for each package</h3>
+            <p><span class="v-cur">Current</span>, <span class="v-rng">Range</span> (the newest your range allows) or
+              <span class="v-lat">Latest</span>. It keeps your <code>^</code> / <code>~</code> and leaves out packages with nothing new.
+              <kbd>c</kbd> <kbd>r</kbd> <kbd>l</kbd> select a column for every package at once.</p>
+          </div>
+        </li>
+        <li>
+          <div class="k"><kbd>o</kbd></div>
+          <div>
+            <h3>Pin a safe version</h3>
+            <p>Advisories for direct and transitive dependencies show up inline, with severity, the affected range and the
+              <span class="v-ok">first fixed version</span>. One key writes the npm <code>override</code> that fixes it.
+              If a pin can't be written, the row says why.</p>
+          </div>
+        </li>
+        <li>
+          <div class="k"><kbd>x</kbd></div>
+          <div>
+            <h3>Remove stale overrides</h3>
+            <p>Overrides nothing needs any more are listed separately and removed with one key.</p>
+          </div>
+        </li>
+        <li>
+          <div class="k"><kbd>Enter</kbd></div>
+          <div>
+            <h3>Apply and check the result</h3>
+            <p>Writes <code>package.json</code> and runs <code>npm install</code>. Then it reads the new lockfile and reports
+              any pin npm didn't apply, with the command that applies it, plus anything still vulnerable.
+              <kbd>Esc</kbd> exits without writing anything.</p>
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="ref wrap" aria-labelledby="ref">
+      <h2 id="ref">Reference</h2>
+      <p>Works across npm workspaces from any directory in the repo. Flags, environment variables, the
+        <code>package.json</code> config block and the cases where it does something different from npm or yarn are all in the README.</p>
+      <ul>
+        <li><a href="https://github.com/pablobbb/upgrade-interactive#flags">Flags &amp; config</a></li>
+        <li><a href="https://github.com/pablobbb/upgrade-interactive#workspaces">Workspaces</a></li>
+        <li><a href="https://github.com/pablobbb/upgrade-interactive#notes">Notes</a></li>
+        <li><a href="https://github.com/pablobbb/upgrade-interactive/blob/main/CHANGELOG.md">Changelog</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>MIT licensed</span>
+      <a href="https://github.com/pablobbb/upgrade-interactive/issues">Report an issue</a>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var btn = document.getElementById('copy');
+      var text = document.getElementById('cmd').textContent;
+      btn.addEventListener('click', function () {
+        if (!navigator.clipboard) return;
+        navigator.clipboard.writeText(text).then(function () {
+          btn.textContent = 'Copied';
+          btn.setAttribute('data-done', '');
+          setTimeout(function () { btn.textContent = 'Copy'; btn.removeAttribute('data-done'); }, 1600);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
