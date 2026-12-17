@@ -1,6 +1,6 @@
 # Plan: every OS, how npm behaves, and agent mode (2.x)
 
-Status: **Phase 0 done** on `bugfix/cross-platform-ci`, apart from 0.5 (deferred). Phase 1 is next.
+Status: **Phases 0 and 1 done** (0.5 deferred); 2.4.0 can be released once Phase 1 merges.
 Written 2026-12-16 and rescoped the same day: 2.x carries everything except the new TUI experience, which
 is v3 (last section).
 Evidence: `docs/2026-12-16-spike-npm-releases.md` (the spike).
@@ -28,8 +28,8 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
 
 **The line between 2.x and v3.**
 - In 2.x, everything new works through agent mode and flags.
-- The TUI shows it as text where it already prints text: the confirm prompt, and the summary after the
-  install. No new screens, no new keys, and `o` keeps writing pins.
+- The TUI shows it as text where it already prints text: the summary after the install. No new
+  screens, no new keys, no new prompts, and `o` keeps writing pins.
 - Acting on it from the TUI is v3's new UX.
 
 ## Release order
@@ -160,48 +160,43 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
 
 ## Phase 1: name the npm release, word the advice by it (2.4.0)
 
-- **1.1 `src/npm.js` (from 0.4) learns the release.**
-  - `runNpm` gains `output: 'inherit' | 'stderr'`, for agent mode's `--json`, and both helpers gain a
-    timeout. Agent mode and Phase 2 use the same module.
-  - `npmVersion(cwd)` runs `npm --version` through `execNpm`, cached per run. It returns null when npm
-    can't start, and the tool carries on.
-  - `npmTraits(version)` returns `{ updateAppliesPins, newEdgesApplyPins }`, each
-    `'yes' | 'no' | 'tree' | 'unknown'`, from the spike:
+Done on `feature/npm-release-awareness`. What was built, where it differs from the first draft of this
+phase:
+
+- **1.1 `src/npm.js` learns the release.**
+  - `npmVersion({ cwd })` runs `npm --version` through `execNpm`, and returns null when npm can't start
+    or prints something else. The CLI asks only when there's a route to word.
+  - `npmUpdateAppliesPins(version)` returns `'yes' | 'no' | 'tree' | 'unknown'` from the spike's table,
+    each boundary cited. Only this one question is answered, since it's the only one the advice uses;
+    the draft's second field (new edges) had no reader.
 
     | Releases | Value |
     | --- | --- |
     | 10.8.2–10.9.x, 11.0–11.1, 11.14, 11.18–11.21, 12.2 | yes |
     | 11.2–11.13 | no |
     | 11.15–11.17 | tree |
-    | anything unmeasured, newer releases included | unknown |
+    | anything unmeasured, newer releases and prereleases included | unknown |
 
-    A comment cites the spike for each edge.
-- **1.2 Name the release** in the post-install text: "npm 11.13.0 didn't apply these pins…"
-  (`formatInstallCheck` gets `npm`).
-- **1.3 Word the advice by release.** In `formatInstallCheck`'s "Outside their declared ranges" text
-  (`src/summary.js:248`):
-  - **yes:** "run `npm update <names>`", without "some npm releases".
-  - **no:** say that this release's `npm update` doesn't apply pins, then give the reinstall with its cost,
-    as today.
-  - **tree or unknown:** today's text.
-  - The in-range text doesn't change, since deleting the pin and updating works on every release (C6).
-- **1.4 List stale pins before the install, not only after.**
-  - In a workspace project, when the run writes anything and overrides are not in effect, the confirm
-    prompt (`Prompt.js`) lists them, says "the install may apply these", and says how to settle them by
-    hand. On 11.19.1 and later, the run's own install did apply them (spike, section 5).
-  - Only workspace projects, for the reason at `src/components/App.js:222`: a standalone project applies
-    them on its next install by design.
-  - The after-install list ("Older overrides also not in effect") stays.
-- **Docs:**
-  - README **What it does**: the check after the install names the npm release, and its advice depends on
-    it.
-  - CHANGELOG **Added** and **Changed**. `--help` doesn't change.
-- **Tests:**
-  - `npmTraits` at every boundary the spike measured.
-  - `formatInstallCheck` once per trait value.
-  - `runNpm` with a fake npm, including one that can't start.
-  - The confirm prompt listing stale pins in `test/app.test.mjs`: poll with `waitForFrame`, and inject
-    `runAudit`.
+  - `runNpm`'s output modes and timeouts move to agent mode, their only user.
+- **1.2 Name the release**: "Not applied by npm 11.13.0: …" (`formatInstallCheck(check, { npm })`).
+- **1.3 Word the advice by release**, for a pin outside its declared range:
+  - **yes:** "run `npm update <names>`", naming the release;
+  - **no:** this release's `npm update` doesn't apply such a pin, so only the reinstall, with its cost;
+  - **tree or unknown:** today's "try" wording.
+  - No `npx npm@…` suggestion on releases that ignore pins (decided 2026-12-16): the advice stays with the
+    user's own npm.
+- **1.4 Report the older overrides the install applied.** The draft listed stale pins in a confirm
+  prompt, but there is none: Enter writes and installs, and the TUI's "Overrides not in effect" section
+  already shows them before that. What was missing is the install acting on them unannounced, as npm
+  11.19.1 and later did in the spike (section 5). So, in a workspace project, the CLI reads the lockfile
+  before installing, and afterwards names each stale override that gained copies on its pinned version
+  (`staleOverrides`, `staleOverridesApplied`, `formatStaleApplied`). That's read from two lockfiles,
+  so it holds on any release.
+- **Docs:** README **What it does** and the workspace note in **Notes**; CHANGELOG **Added**. `--help`
+  doesn't change.
+- **Tests:** `npmUpdateAppliesPins` at every measured boundary and on unmeasured input;
+  `npmVersion` on the real npm; each wording of the route; `staleOverrides` and `staleOverridesApplied`;
+  `formatStaleApplied`.
 
 ## Agent mode (2.5.0)
 
@@ -246,8 +241,8 @@ It's also where Phases 2 to 4 surface: each adds fields to `plan@1` and `result@
   - Remove the copy in `finally`.
 - **2.2 Where it shows in 2.x.**
   - **Agent mode:** `--apply --dry-run` returns it as `preview` in `result@1`.
-  - **TUI, opt-in with `--preview`:** the forecast appears as text in the existing confirm prompt, before
-    anything is written. It shows:
+  - **TUI:** there is no confirm step to show it in (Enter writes and installs), and adding one is new
+    UX, so the TUI gets the preview in v3 (open question 2). The forecast would show:
     - what will land and what won't;
     - the stale pins the install would apply;
     - entries changed, downgrades and second versions;
@@ -270,8 +265,8 @@ It's also where Phases 2 to 4 surface: each adds fields to `plan@1` and `result@
     standalone control. The preview's `checkInstall` must equal the real install's on every CI job, all
     three operating systems and both npm jobs included.
 - **Docs:**
-  - README **Flags** (`--preview`), **What it does**, and **Notes** (the preview runs npm on a copy, needs
-    the network, and is a forecast).
+  - README **What it does** and **Notes** (agent mode's `--dry-run` runs npm on a copy, needs the network,
+    and is a forecast).
   - `--help`; CHANGELOG **Added**.
 
 ## Phase 3: stale pins first (2.7.0)
@@ -283,8 +278,8 @@ It's also where Phases 2 to 4 surface: each adds fields to `plan@1` and `result@
   to `plan@1`. `--apply` checks a bump target against the installed versions, writes these changes first,
   and includes them in the preview under `--dry-run`.
 - **3.3 Routes name the stale pins they'd apply**, from the preview, and offer settling them first.
-- **3.4 TUI in 2.x:** Phase 1.4's list in the confirm prompt stays the only change. Settling them with a
-  key is v3.
+- **3.4 TUI in 2.x:** Phase 1.4's report of the stale pins an install applied stays the only change.
+  Settling them with a key is v3.
 - **Evidence (spike, 3):**
   - **Settled first,** the targeted route on releases that apply pins leaves 3 advisories, changes 75
     entries, and downgrades nothing.
@@ -314,8 +309,7 @@ This takes in the logic of `PLAN_2026-10-17_fixes.md` Phase B (B1–B5) and the 
   - c. keep the pin and report it.
 
   In agent mode the plan chooses one; its exact fields are designed when this phase starts. In the TUI,
-  the summary after the install keeps giving the commands (Phase 1), with the forecast when `--preview` is
-  on.
+  the summary after the install keeps giving the commands (Phase 1).
 - **4.3 Check after every real step**: `checkInstall`, plus a re-audit of the changed packages (2026-10-17
   B4).
 - **4.4 `--no-install`** prints the commands instead of running them.
@@ -346,15 +340,10 @@ green; README, `--help` and CHANGELOG re-read against the change; a capture run 
 
 ## Open questions
 
-1. **On releases that ignore pins (11.2–11.13), should the advice also suggest
-   `npx npm@11.21.3 update <names>`?**
-   - **For:** on the field report's tree, every later release's `npm update` landed the pins in a
-     lockfile 11.13.0 wrote.
-   - **Against:** it writes the lockfile with another npm, and a project's `devEngines.packageManager` can
-     refuse it.
-2. **The `EALLOWREMOTE` retry**: ask each time, or a setting?
-3. **The TUI's `--preview` in 2.6.0**: text in the confirm prompt as planned, or nothing in the TUI until
-   v3's screen?
+1. **The `EALLOWREMOTE` retry**: ask each time, or a setting?
+2. **The TUI's preview**: in 2.x the only place for it would be a new "Write and install? (y/N)" after
+   Enter, which is new UX. Recommended: agent mode's `--dry-run` only in 2.x, and the TUI gets it with
+   v3's screens.
 
 ## v3: the new UX only (not in this plan)
 

@@ -13,6 +13,7 @@ import {
   formatSummary,
   formatIgnoredConfigNote,
   formatInstallCheck,
+  formatStaleApplied,
   isMonorepoProject,
   manifestPathsOf,
 } from '../../src/summary.js';
@@ -392,5 +393,75 @@ describe('formatInstallCheck', () => {
     });
 
     assert.equal(out, 'Still vulnerable:\n  deepmerge 4.3.1 (no patched version)\n');
+  });
+});
+
+describe('formatInstallCheck, by npm release', () => {
+  /** @param {boolean} inRange */
+  const check = (inRange) => ({
+    notLanded: [
+      {
+        name: 'glob',
+        parent: null,
+        pin: '14.0.3',
+        copies: [{ path: 'node_modules/glob', version: '13.0.6', dependents: [{ name: '@vercel/nft', range: '^13.0.0' }] }],
+        inRange,
+      },
+    ],
+    stale: [],
+    stillVulnerable: [],
+  });
+
+  it('names the release, and says to run npm update where it applies such a pin', () => {
+    const out = formatInstallCheck(check(false), { npm: '11.19.1' });
+
+    assert.match(out, /^Not applied by npm 11\.19\.1: these pins are in package\.json/);
+    assert.match(out, /Outside their declared ranges: run\n {2}npm update glob\nnpm 11\.19\.1 applies such a pin this way\./);
+  });
+
+  it("gives only the reinstall where the release's npm update doesn't apply it", () => {
+    const out = formatInstallCheck(check(false), { npm: '11.13.0' });
+
+    assert.match(out, /npm 11\.13\.0's npm update doesn't apply such a pin,\nso only a full reinstall applies it:\n {2}rm -rf node_modules/);
+    assert.doesNotMatch(out, /npm update glob/);
+  });
+
+  it('keeps the hedged wording where it depends on the tree, or was never measured', () => {
+    for (const npm of ['11.16.0', '13.0.0', null]) {
+      assert.match(
+        formatInstallCheck(check(false), { npm }),
+        /Outside their declared ranges: try\n {2}npm update glob\nSome npm releases apply the pin this way\./,
+        String(npm)
+      );
+    }
+  });
+
+  it('words the in-range route the same on every release', () => {
+    for (const npm of ['11.13.0', '11.19.1']) {
+      assert.match(
+        formatInstallCheck(check(true), { npm }),
+        /Inside their declared ranges: delete that pin from package\.json, then run\n {2}npm update glob\n/,
+        npm
+      );
+    }
+  });
+});
+
+describe('formatStaleApplied', () => {
+  it('says nothing when the install applied none', () => {
+    assert.equal(formatStaleApplied([]), '');
+  });
+
+  it('names each older override the install acted on, with its copies before and after', () => {
+    assert.equal(
+      formatStaleApplied([
+        { name: 'vue', parent: null, pin: '3.5.43', installed: ['3.5.44'], before: 0, after: 4 },
+        { name: 'zod', parent: 'eslint-plugin-react-hooks', pin: '4.6.7', installed: ['4.6.5'], before: 1, after: 2 },
+      ]),
+      'This install also applied older overrides that were not in effect before:\n' +
+        '  vue  pins 3.5.43: on 4 copies now, 0 before\n' +
+        '  eslint-plugin-react-hooks › zod  pins 4.6.7: on 2 copies now, 1 before\n' +
+        "If that's not what you want, bump or delete those pins in package.json.\n"
+    );
   });
 });

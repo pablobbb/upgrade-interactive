@@ -264,6 +264,12 @@ export interface StaleOverride {
   installed: string[];
 }
 
+/** A stale override an install acted on: how many copies sat on its pin before and after. */
+export interface StaleOverrideApplied extends StaleOverride {
+  before: number;
+  after: number;
+}
+
 /** A package the run's audit flagged that the new lockfile still has a vulnerable copy of. */
 export interface StillVulnerable {
   name: string;

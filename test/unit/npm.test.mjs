@@ -6,7 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { npmCommand, execNpm, runNpm } from '../../src/npm.js';
+import { npmCommand, execNpm, runNpm, npmVersion, npmUpdateAppliesPins } from '../../src/npm.js';
 
 const NODE = 'C:\\nodejs\\node.exe';
 
@@ -96,5 +96,41 @@ describe('the npm on this machine', () => {
 
   it('runNpm resolves with its exit code', async () => {
     assert.equal(await runNpm(['--version'], { cwd: process.cwd() }), 0);
+  });
+});
+
+describe('npmVersion', () => {
+  it('reads the version of the npm on this machine', async () => {
+    assert.match((await npmVersion()) ?? '', /^\d+\.\d+\.\d+/);
+  });
+});
+
+// The releases measured in docs/2026-12-16-spike-npm-releases.md, sections 1 and 2.
+describe('npmUpdateAppliesPins', () => {
+  it('follows every boundary the spike measured', () => {
+    /** @type {Record<string, string>} */
+    const expected = {
+      '10.8.2': 'yes',
+      '10.9.9': 'yes',
+      '11.0.0': 'yes',
+      '11.1.0': 'yes',
+      '11.2.0': 'no',
+      '11.13.0': 'no',
+      '11.14.0': 'yes',
+      '11.14.1': 'yes',
+      '11.15.0': 'tree',
+      '11.17.0': 'tree',
+      '11.18.0': 'yes',
+      '11.21.3': 'yes',
+      '12.2.0': 'yes',
+      '12.2.3': 'yes',
+    };
+    for (const [version, want] of Object.entries(expected)) assert.equal(npmUpdateAppliesPins(version), want, version);
+  });
+
+  it('calls anything unmeasured unknown, never "applies"', () => {
+    for (const version of ['10.8.1', '11.22.0', '12.1.0', '12.3.0', '13.0.0', '11.20.0-pre.1', 'not a version', '', null, undefined]) {
+      assert.equal(npmUpdateAppliesPins(version), 'unknown', String(version));
+    }
   });
 });
