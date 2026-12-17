@@ -19,6 +19,8 @@
 ### Changed
 
 - CI also runs on Windows and macOS, and on npm 11.13.0 and 12.2.3.
+- The package's homepage on npm is now the project site,
+  https://pablobbb.github.io/upgrade-interactive/, instead of the GitHub README.
 
 ## 2.3.1 — 2026-12-15
 
