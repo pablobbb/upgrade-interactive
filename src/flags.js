@@ -53,6 +53,83 @@ export function resolveToggles({ args, env, config }) {
   return /** @type {Record<ToggleName, boolean>} */ (out);
 }
 
+// Every option that takes no value. The toggles' flags come from TOGGLES.
+const BARE_OPTIONS = new Set([
+  ...Object.values(TOGGLES).flatMap((spec) => [spec.onFlag, spec.offFlag]),
+  '--no-workspaces',
+  '--json',
+  '--dry-run',
+  '-h',
+  '--help',
+  '-v',
+  '--version',
+]);
+
+/**
+ * @typedef {{
+ *   command: 'tui' | 'report' | 'apply' | 'help' | 'version',
+ *   applyFile: string | null,
+ *   dryRun: boolean,
+ *   json: boolean,
+ * }} CliArgs
+ */
+
+/**
+ * Check the whole command line and say what to run. Strict, because nothing else
+ * would catch a typo: `--apply plan.json --dryrun` would really write. Throws on
+ * an unknown option, a stray argument, an option missing its value, and the
+ * combinations that contradict each other.
+ *
+ * @param {string[]} args
+ * @returns {CliArgs}
+ */
+export function parseCliArgs(args) {
+  /** @type {string | null} */
+  let applyFile = null;
+  let scoped = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (BARE_OPTIONS.has(a)) continue;
+    if (a === '-w' || a === '--workspace') {
+      const val = args[i + 1];
+      if (val === undefined || val.startsWith('-')) throw new Error(`${a} needs a workspace name or path`);
+      scoped = true;
+      i++;
+    } else if (a.startsWith('--workspace=') || a.startsWith('-w=')) {
+      if (a.slice(a.indexOf('=') + 1) === '') throw new Error(`${a.slice(0, a.indexOf('='))} needs a workspace name or path`);
+      scoped = true;
+    } else if (a === '--apply') {
+      const val = args[i + 1];
+      // A lone "-" reads the plan from stdin.
+      if (val === undefined || (val.startsWith('-') && val !== '-')) throw new Error('--apply needs a plan file, or - for stdin');
+      applyFile = val;
+      i++;
+    } else if (a.startsWith('--apply=')) {
+      applyFile = a.slice('--apply='.length);
+      if (applyFile === '') throw new Error('--apply needs a plan file, or - for stdin');
+    } else if (a.startsWith('-')) {
+      throw new Error(`Unknown option: ${a}`);
+    } else {
+      throw new Error(`Unexpected argument: ${a}`);
+    }
+  }
+
+  const has = (/** @type {string[]} */ ...flags) => flags.some((f) => args.includes(f));
+  const json = has('--json');
+  const dryRun = has('--dry-run');
+  if (dryRun && applyFile === null) throw new Error('--dry-run needs --apply');
+  if (applyFile !== null) {
+    const audit = TOGGLES.audit;
+    if (scoped || has('--no-workspaces', audit.onFlag, audit.offFlag)) {
+      throw new Error("--apply takes -w, --no-workspaces and --audit from the plan; leave them off");
+    }
+  }
+
+  /** @type {CliArgs['command']} */
+  const command = has('-h', '--help') ? 'help' : has('-v', '--version') ? 'version' : applyFile !== null ? 'apply' : json ? 'report' : 'tui';
+  return { command, applyFile, dryRun, json };
+}
+
 // Parse the workspace-scoping flags: `--no-workspaces` (root manifest only) and
 // a repeatable `-w`/`--workspace <name>` filter (`-w=x` / `--workspace=x` too).
 /**

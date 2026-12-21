@@ -256,6 +256,14 @@ export interface PinNotLanded {
   inRange: boolean;
 }
 
+/** A pin under a "parent@version" key that no installed parent matches. */
+export interface PinUnmatched {
+  name: string;
+  /** The parent key it sits under. */
+  parent: string;
+  pin: string;
+}
+
 /** An override from before this run that the lockfile still doesn't reflect. */
 export interface StaleOverride {
   name: string;
@@ -283,6 +291,7 @@ export interface StillVulnerable {
 /** What an install left behind, read back from the lockfile it wrote. */
 export interface InstallCheck {
   notLanded: PinNotLanded[];
+  unmatched: PinUnmatched[];
   stale: StaleOverride[];
   stillVulnerable: StillVulnerable[];
 }
@@ -342,10 +351,21 @@ export interface WrittenOverride {
   parent?: string;
 }
 
+/** A pin the user's overrides hold a package with, to delete: a `HeldPin` plus the package it pins. */
+export interface HeldPinRemoval extends HeldPin {
+  name: string;
+}
+
+export interface RemovedOverride {
+  name: string;
+  /** The parent key it sat under; absent for a top-level entry. */
+  parent?: string;
+}
+
 export interface ApplyResult<A extends AppliedUpgrade = AppliedUpgrade> {
   applied: A[];
   overrides: WrittenOverride[];
-  removed: { name: string }[];
+  removed: RemovedOverride[];
   /** Accepted pins that were already in the manifest, so nothing was written. */
   alreadyPresent: WrittenOverride[];
 }
@@ -375,6 +395,173 @@ export type DisplayRow =
       installed: string | null;
       parentName: string | null;
     };
+
+// ---- Agent mode: the plan and result documents ----------------------------
+//
+// What `--json` prints and `--apply` reads back (src/report.js, src/plan.js).
+// Fields marked EDITABLE are the only ones `--apply` acts on; the rest inform
+// the choice and are recomputed, never trusted.
+
+/** How the plan's project was loaded; `--apply` loads it the same way. */
+export interface PlanScope {
+  workspaces: boolean;
+  filter: string[];
+  audit: boolean;
+}
+
+export type PlanChoice = 'current' | 'range' | 'latest';
+
+export interface PlanPackage {
+  /** `"<path> <field> <name>"`, unique across the project. */
+  id: string;
+  /** EDITABLE. */
+  choice: PlanChoice;
+  name: string;
+  field: DependencyField;
+  workspace: string | null;
+  path: string;
+  /** The range each choice writes; null when that column isn't offered. */
+  options: { current: string; range: string | null; latest: string | null };
+  /** The pin a top-level override already holds for this name, or null. */
+  override: string | null;
+}
+
+export interface PlanAdvisory {
+  id: string;
+  severity: string | null;
+  url: string | null;
+  ranges: string[];
+}
+
+/** One copy a global pin governs. */
+export interface PlanMove {
+  path: string;
+  parent: string | null;
+  declared: string;
+  installed: string | null;
+  alreadySafe: boolean;
+  crossesMajor: boolean;
+  lowers: boolean;
+}
+
+export interface PlanVersion {
+  version: string;
+  moves: PlanMove[];
+}
+
+/** A fix that needs no pin: delete the listed overrides, then run the command. */
+export interface PlanRoute {
+  removeOverrides: HeldPin[];
+  run: string;
+  /** EDITABLE: delete `removeOverrides` on apply. The command is never run. */
+  remove: boolean;
+}
+
+/** One vulnerable copy a scoped fix pins. */
+export interface PlanDependent {
+  path: string;
+  /** EDITABLE: one of `candidates`. */
+  version: string;
+  parent: string | null;
+  parentVersion: string | null;
+  installed: string | null;
+  candidates: string[];
+  advisoryRange: string | null;
+}
+
+/** A copy a scoped fix leaves alone, and why. */
+export interface PlanUntouched {
+  path: string;
+  parent: string | null;
+  installed: string | null;
+  why: string;
+}
+
+export interface PlanVulnerability {
+  name: string;
+  /** EDITABLE: write the pin `o` would stage. */
+  apply: boolean;
+  /** EDITABLE on a global fix: one of `versions`. Null otherwise. */
+  version: string | null;
+  severity: Severity;
+  advisories: PlanAdvisory[];
+  installed: string | null;
+  firstPatched: string | null;
+  inRangeFix: boolean;
+  heldBy: HeldPin[] | null;
+  route: PlanRoute | null;
+  fix: 'global' | 'scoped' | 'blocked' | 'none';
+  reason: string | null;
+  /** Global fixes: the picker's list, with every copy each version governs. */
+  versions?: PlanVersion[];
+  narrowerKey?: string | null;
+  /** Scoped fixes: the copies the fix pins, and the ones it leaves alone. */
+  dependents?: PlanDependent[];
+  untouched?: PlanUntouched[];
+}
+
+export interface PlanUnusedOverride {
+  name: string;
+  /** EDITABLE. */
+  remove: boolean;
+  pin: string;
+  reason: RemovableOverride['reason'];
+}
+
+export interface PlanNotInEffect {
+  key: string;
+  name: string;
+  mandated: string;
+  installed: string | null;
+  parent: string | null;
+}
+
+export interface PlanDocument {
+  schema: 'upgrade-interactive/plan@1';
+  tool: string;
+  npm: string | null;
+  scope: PlanScope;
+  fingerprint: string;
+  audit: 'ok' | 'offline' | 'skipped';
+  packages: PlanPackage[];
+  vulnerabilities: PlanVulnerability[];
+  unusedOverrides: PlanUnusedOverride[];
+  overridesNotInEffect: PlanNotInEffect[];
+  notes: string[];
+}
+
+/** A pin the install didn't apply, with the route that lands it. */
+export interface ResultNotLanded extends PinNotLanded {
+  route: string;
+}
+
+export interface ResultInstall {
+  /** npm's exit code; null when npm couldn't be started. */
+  code: number | null;
+  notLanded: ResultNotLanded[];
+  unmatched: PinUnmatched[];
+  stale: StaleOverride[];
+  stillVulnerable: StillVulnerable[];
+  /** Older overrides this install applied (workspace projects). */
+  staleApplied: StaleOverrideApplied[];
+}
+
+export type ResultDocument =
+  | {
+      schema: 'upgrade-interactive/result@1';
+      ok: true;
+      dryRun: boolean;
+      npm: string | null;
+      applied: (AppliedUpgrade & { workspace: string | null })[];
+      overrides: WrittenOverride[];
+      removed: RemovedOverride[];
+      alreadyPresent: WrittenOverride[];
+      warnings: string[];
+      /** Null after `--dry-run` or `--no-install`, or when nothing was written. */
+      install: ResultInstall | null;
+    }
+  | { schema: 'upgrade-interactive/result@1'; ok: false; error: string }
+  | { schema: 'upgrade-interactive/result@1'; ok: false; problems: string[] };
 
 // ---- Tests ----------------------------------------------------------------
 

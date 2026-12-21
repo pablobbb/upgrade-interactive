@@ -586,6 +586,8 @@ export function staleOverridesApplied(stale, before, after) {
  *   11.15–11.17, `npm update` lands on the newest version in range, past the pin
  *   (F2; docs/2026-12-16-spike-npm-releases.md, sections 1 and 2). Bundled copies
  *   are left out, since npm never applies an override inside a bundle.
+ * - `unmatched`: each of this run's pins under a "parent@version" key (or a
+ *   "parent@range" one) that no installed parent matches, so it pins nothing.
  * - `stale`: older overrides the lockfile doesn't reflect either. Listed only when
  *   there is a gap, because the ways to close one (a reinstall, or `npm update` on
  *   some releases) also apply these, and in the field report would have lowered
@@ -602,7 +604,7 @@ export function staleOverridesApplied(stale, before, after) {
  */
 export function checkInstall(packages, overrides, pins, vulns) {
   /** @type {InstallCheck} */
-  const check = { notLanded: [], stale: [], stillVulnerable: [] };
+  const check = { notLanded: [], unmatched: [], stale: [], stillVulnerable: [] };
   if (!packages) return check;
 
   /** @type {Map<string, ReturnType<typeof installedCopies>>} */
@@ -649,6 +651,25 @@ export function checkInstall(packages, overrides, pins, vulns) {
       copies,
       inRange: copies.every((c) => fitsEvery(pin.to, c)),
     });
+  }
+
+  // A pin under a "parent@version" key that no installed parent matches does
+  // nothing, and `unappliedOverrides` can't see it: there's no edge to compare.
+  // It happens when the same run upgrades the parent past that version.
+  for (const pin of pins) {
+    if (!pin.parent) continue;
+    const parent = splitParentKey(pin.parent);
+    if (!parent.version) continue;
+    const selector = parent.version;
+    const judged = !!semver.valid(selector) || !!semver.validRange(selector);
+    if (!judged) continue;
+    const matched = Object.entries(packages).some(
+      ([pkgPath, info]) =>
+        !!info && !info.link && typeof info.version === 'string' && nameFromLockPath(pkgPath) === parent.name &&
+        (semver.valid(selector) ? info.version === selector : semver.satisfies(info.version, selector)) &&
+        declaredRangeFor(info, pin.name) != null
+    );
+    if (!matched) check.unmatched.push({ name: pin.name, parent: pin.parent, pin: pin.to });
   }
 
   if (check.notLanded.length > 0) check.stale = staleOverrides(packages, overrides, pins);

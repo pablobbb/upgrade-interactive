@@ -4,6 +4,22 @@
 
 ### Added
 
+- **Agent mode: `--json`, `--apply` and `--dry-run`.** The tool needed a
+  terminal for every run, so a script or an AI agent couldn't use it at all.
+  `nui --json` now prints a plan: every upgrade, vulnerability and fix the picker
+  offers, with what the picker shows about each (every advisory range, every copy
+  a global pin moves, the route that needs no pin), and one editable field per
+  item. `nui --apply <file>` recomputes the plan, accepts only choices the picker
+  would offer, writes them with the same writer, runs `npm install`, and reads
+  the lockfile back. It refuses a plan made against a different `package.json` or
+  lockfile, an upgrade and a pin on one package, an upgrade an existing override
+  cancels, and a scoped pin under a parent the plan upgrades, and writes nothing
+  when it does. It exits 3 when a pin didn't land. Under `--json` every result
+  and error is a JSON document on stdout, with npm's output on stderr.
+- **The report after `npm install` names a pin that matches nothing**: one under
+  a `parent@version` key when no installed copy of the parent is at that version,
+  as happens when the same run upgrades the parent. It used to go unreported.
+
 - **The report after `npm install` names your npm release, and words the route
   by it.** For a pin npm didn't apply that lies outside what its dependents
   declare:
@@ -33,6 +49,12 @@
 
 ### Changed
 
+- **An unknown option, a stray argument, or `-w` without a value is now an
+  error.** They used to be ignored, so a typo such as `--dryrun` could have
+  written for real.
+- **With no terminal, the error names `--json` and `--apply`.**
+- The README says what Range offers for an exact version: the newest in its
+  major, as yarn does. It used to say "the newest version your range allows".
 - CI also runs on Windows and macOS, and on npm 11.13.0 and 12.2.3.
 - The package's homepage on npm is now the project site,
   https://pablobbb.github.io/upgrade-interactive/, instead of the GitHub README.

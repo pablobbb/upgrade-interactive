@@ -1163,7 +1163,40 @@ describe('checkInstall', () => {
   });
 
   it('returns empty lists without a lockfile', () => {
-    assert.deepEqual(checkInstall(null, overrides, pins, null), { notLanded: [], stale: [], stillVulnerable: [] });
+    assert.deepEqual(checkInstall(null, overrides, pins, null), { notLanded: [], unmatched: [], stale: [], stillVulnerable: [] });
+  });
+
+  // A pin keyed to a parent version the same run upgraded away pins nothing, and
+  // no edge exists for `unappliedOverrides` to compare.
+  describe('a pin under a parent@version key no installed parent matches', () => {
+    /** @param {string} coBody */
+    const upgraded = (coBody) => /** @type {LockPackages} */ ({
+      '': { dependencies: { 'co-body': coBody } },
+      'node_modules/co-body': { version: coBody, dependencies: { qs: '^6.5.2' } },
+      'node_modules/qs': { version: '6.17.1' },
+    });
+
+    it('is reported as unmatched', () => {
+      const pin = { name: 'qs', to: '6.17.1', parent: 'co-body@6.2.0' };
+      const { unmatched, notLanded } = checkInstall(upgraded('6.3.0'), { 'co-body@6.2.0': { qs: '6.17.1' } }, [pin], null);
+
+      assert.deepEqual(unmatched, [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }]);
+      assert.deepEqual(notLanded, []);
+    });
+
+    it('is quiet when a parent at that version, or in that range, still declares the package', () => {
+      const exact = { name: 'qs', to: '6.17.1', parent: 'co-body@6.2.0' };
+      const range = { name: 'qs', to: '6.17.1', parent: 'co-body@^6.0.0' };
+
+      assert.deepEqual(checkInstall(upgraded('6.2.0'), { 'co-body@6.2.0': { qs: '6.17.1' } }, [exact], null).unmatched, []);
+      assert.deepEqual(checkInstall(upgraded('6.3.0'), { 'co-body@^6.0.0': { qs: '6.17.1' } }, [range], null).unmatched, []);
+    });
+
+    it('leaves a bare parent key alone', () => {
+      const pin = { name: 'qs', to: '6.17.1', parent: 'co-body' };
+
+      assert.deepEqual(checkInstall(upgraded('6.3.0'), { 'co-body': { qs: '6.17.1' } }, [pin], null).unmatched, []);
+    });
   });
 });
 

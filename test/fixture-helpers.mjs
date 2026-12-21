@@ -11,10 +11,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
-import { loadManifest } from '../src/package-file.js';
+import { loadManifest, loadProject } from '../src/package-file.js';
 import { loadInstalledVersions } from '../src/lockfile.js';
 import { computeVulnerabilities } from '../src/vulnerabilities.js';
 import { defaultOverrideSelection } from '../src/override-select.js';
+import { fetchSuggestions } from '../src/semver-suggest.js';
+import { buildReport } from '../src/report.js';
 
 /**
  * @import {
@@ -128,4 +130,27 @@ export async function auditFixture(work, snapshot) {
     stubFromSnapshot(snapshot)
   );
   return { manifest, installed, vulns, removableOverrides, unappliedOverrides };
+}
+
+// Agent mode's report on a staged working copy, offline: suggestions and the
+// audit both read the fixture's frozen registry, and npm's release is fixed.
+// Returns the report and the deps that built it, so a test can rebuild it the
+// same way (src/plan.js recomputes the report on apply).
+/**
+ * @param {string} work
+ * @param {RegistrySnapshot} snapshot
+ */
+export async function reportFixture(work, snapshot) {
+  const stub = stubFromSnapshot(snapshot);
+  const deps = {
+    /** @param {import('../src/types.js').Descriptor} d */
+    loadSuggestions: (d) => fetchSuggestions(d, { fetchPackageMeta: stub.fetchPackageMeta }),
+    /** @param {import('../src/report.js').AuditArgs} args */
+    runAudit: async ({ cwd, descriptors, overrides, manifestPaths }) =>
+      computeVulnerabilities({ descriptors, installed: await loadInstalledVersions(cwd), overrides, manifestPaths }, stub),
+    npmVersion: async () => '11.13.0',
+  };
+  const scope = { workspaces: true, filter: [], audit: true };
+  const project = await loadProject(work, scope);
+  return { report: await buildReport(project, { audit: true, scope }, deps), deps };
 }

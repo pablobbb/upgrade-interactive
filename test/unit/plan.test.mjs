@@ -1,0 +1,503 @@
+// Agent mode's `--apply` (src/plan.js): an edited plan is checked against the
+// project as it is now, and only a choice the pickers would offer gets through.
+// Offline: hand-built projects inject the audit and the suggestions, and the
+// fixtures read their frozen registry.
+
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { buildReport, reportToPlan } from '../../src/report.js';
+import { resolvePlan, applyPlan, planScope, exitCodeOf, PlanError } from '../../src/plan.js';
+import { loadProject } from '../../src/package-file.js';
+import { scopedOverrideSelection } from '../../src/override-select.js';
+import {
+  FIXTURES_DIR, listFixtures, readJson, stageFixture, reportFixture, overridesFromVulns,
+} from '../fixture-helpers.mjs';
+import { instanceFixture, suggestionFixture, vulnFixture } from '../typed-fixtures.mjs';
+import { present } from '../narrow.mjs';
+
+/**
+ * @import { AuditResult, PackageJson, PlanDocument, RemovableOverride, ResultDocument, Suggestion, Vuln } from '../../src/types.js'
+ * @import { ReportDeps } from '../../src/report.js'
+ */
+
+const fixtureNames = await listFixtures();
+
+/** @type {string[]} */
+const dirs = [];
+afterEach(async () => {
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
+});
+
+/**
+ * A project on disk: the root manifest, plus workspace manifests by path.
+ *
+ * @param {PackageJson} root
+ * @param {Record<string, PackageJson>} [workspaces]
+ */
+async function projectDir(root, workspaces = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), 'nui-plan-'));
+  dirs.push(dir);
+  await writeFile(path.join(dir, 'package.json'), `${JSON.stringify(root, null, 2)}\n`);
+  for (const [rel, manifest] of Object.entries(workspaces)) {
+    await mkdir(path.join(dir, rel), { recursive: true });
+    await writeFile(path.join(dir, rel, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  }
+  return dir;
+}
+
+/**
+ * @param {string} current
+ * @param {string | null} range
+ * @param {string | null} latest
+ * @returns {Suggestion[]}
+ */
+const columns = (current, range, latest) => [
+  suggestionFixture({ key: 'current', value: null, spans: [{ text: current, color: null }] }),
+  suggestionFixture({ key: 'range', value: range, spans: range ? [{ text: range, color: null }] : [] }),
+  suggestionFixture({ key: 'latest', value: latest, spans: latest ? [{ text: latest, color: null }] : [] }),
+];
+
+/**
+ * @param {{
+ *   vulns?: [string, Vuln][],
+ *   removable?: [string, RemovableOverride][],
+ *   suggestions?: Record<string, Suggestion[]>,
+ * }} [options]
+ * @returns {ReportDeps}
+ */
+const depsFor = ({ vulns = [], removable = [], suggestions = {} } = {}) => ({
+  loadSuggestions: async (d) => suggestions[d.name] ?? null,
+  runAudit: async () => /** @type {AuditResult} */ ({ offline: false, vulns: new Map(vulns), removableOverrides: new Map(removable) }),
+  npmVersion: async () => '11.13.0',
+});
+
+/**
+ * The report for `dir` and its unedited plan.
+ *
+ * @param {string} dir
+ * @param {ReportDeps} deps
+ */
+async function planFor(dir, deps) {
+  const scope = { workspaces: true, filter: [], audit: true };
+  const report = await buildReport(await loadProject(dir, scope), { audit: true, scope }, deps);
+  return { report, plan: await reportToPlan(report) };
+}
+
+/**
+ * The problems a plan is refused for, or [] when it's accepted.
+ *
+ * @param {unknown} plan
+ * @param {import('../../src/report.js').Report} report
+ */
+async function problemsOf(plan, report) {
+  try {
+    await resolvePlan(plan, report);
+    return [];
+  } catch (err) {
+    assert.ok(err instanceof PlanError, String(err));
+    return err.problems;
+  }
+}
+
+/** @param {PlanDocument} plan */
+const copy = (plan) => /** @type {PlanDocument} */ (JSON.parse(JSON.stringify(plan)));
+
+/** @param {Partial<Vuln>} fields */
+const globalVuln = (fields) =>
+  vulnFixture({
+    advisories: [{ vulnerable_versions: '<2.0.0', severity: 'high' }],
+    severity: 'high',
+    current: '1.0.0',
+    firstPatched: '2.0.0',
+    safeVersions: ['2.0.0', '2.1.0'],
+    instances: [],
+    pinStrategy: 'global',
+    pinConflict: false,
+    inRangeFix: false,
+    heldBy: [],
+    ...fields,
+  });
+
+// qs under two installed versions of co-body, so its scoped pins are keyed
+// "co-body@<version>".
+const scopedQs = () =>
+  vulnFixture({
+    advisories: [{ vulnerable_versions: '<6.14.1', severity: 'moderate' }],
+    severity: 'moderate',
+    current: '6.10.0',
+    firstPatched: '6.14.1',
+    safeVersions: ['6.14.1'],
+    pinStrategy: 'scoped',
+    pinConflict: false,
+    inRangeFix: false,
+    heldBy: [],
+    instances: [
+      instanceFixture({ parentName: 'co-body', parentPath: 'node_modules/co-body', parentVersion: '6.1.0', declaredRange: '^6.5.0', installedVersion: '6.10.0', vulnerable: true, safeCandidates: ['6.14.1', '6.15.0'] }),
+      instanceFixture({ parentName: 'co-body', parentPath: 'node_modules/x/node_modules/co-body', parentVersion: '5.0.0', declaredRange: '^6.4.0', installedVersion: '6.9.0', vulnerable: true, safeCandidates: ['6.14.1'] }),
+    ],
+  });
+
+describe('planScope', () => {
+  it('refuses a document that is not a plan, before any network call', () => {
+    assert.throws(() => planScope([]), PlanError);
+    assert.throws(() => planScope({ schema: 'something/else@1' }), /Not an upgrade-interactive plan/);
+    assert.throws(() => planScope({ schema: 'upgrade-interactive/plan@1', scope: { workspaces: 'yes' } }), /"scope" is missing or malformed/);
+  });
+});
+
+describe('resolvePlan', () => {
+  it('resolves an unedited plan to no changes', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' }, overrides: { 'left-pad': '1.3.0' } });
+    const { report, plan } = await planFor(dir, depsFor({
+      suggestions: { react: columns('^18.2.0', '^18.3.1', '^19.0.0') },
+      vulns: [['qs', globalVuln({})]],
+      removable: [['left-pad', { pin: '1.3.0', reason: 'dead' }]],
+    }));
+
+    const resolved = await resolvePlan(plan, report);
+
+    assert.deepEqual(resolved, { selections: new Map(), overrides: {}, removals: [], warnings: [] });
+  });
+
+  it('turns each edited field into what the writer takes', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' }, overrides: { 'left-pad': '1.3.0' } });
+    const { report, plan } = await planFor(dir, depsFor({
+      suggestions: { react: columns('^18.2.0', '^18.3.1', '^19.0.0') },
+      vulns: [['qs', globalVuln({})]],
+      removable: [['left-pad', { pin: '1.3.0', reason: 'dead' }]],
+    }));
+    const edited = copy(plan);
+    edited.packages[0].choice = 'latest';
+    edited.vulnerabilities[0].apply = true;
+    edited.vulnerabilities[0].version = '2.1.0';
+    edited.unusedOverrides[0].remove = true;
+
+    const resolved = await resolvePlan(edited, report);
+
+    assert.deepEqual(resolved.selections, new Map([['. dependencies react', '^19.0.0']]));
+    assert.deepEqual(resolved.overrides, { qs: '2.1.0' });
+    assert.deepEqual(resolved.removals, ['left-pad']);
+  });
+
+  it('refuses a plan made against another state of the project', async () => {
+    const dir = await projectDir({ dependencies: {} });
+    const { report, plan } = await planFor(dir, depsFor());
+
+    assert.deepEqual(await problemsOf({ ...plan, fingerprint: 'sha256:0' }, report), [
+      'The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.',
+    ]);
+  });
+
+  it('reports every problem at once, and names both values when the registry moved', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0', zod: '^3.0.0' }, overrides: { 'left-pad': '1.3.0' } });
+    const { report, plan } = await planFor(dir, depsFor({
+      suggestions: { react: columns('^18.2.0', '^18.3.1', null), zod: columns('^3.0.0', '^3.25.0', null) },
+      vulns: [['qs', globalVuln({})], ['minimist', globalVuln({ pinConflict: true, instances: [instanceFixture({ conflict: true, conflictRanges: ['^1.0.0', '^2.0.0'] })] })]],
+    }));
+    const edited = copy(plan);
+    const [react, zod] = edited.packages;
+    react.choice = 'latest'; // not offered
+    zod.choice = 'range';
+    zod.options.range = '^3.24.0'; // the registry moved since
+    const qs = present(edited.vulnerabilities.find((v) => v.name === 'qs'));
+    qs.apply = true;
+    qs.version = '1.9.0'; // not offered
+    present(edited.vulnerabilities.find((v) => v.name === 'minimist')).apply = true; // blocked
+    edited.unusedOverrides.push({ name: 'left-pad', remove: true, pin: '1.3.0', reason: 'dead' }); // not unused now
+
+    assert.deepEqual(await problemsOf(edited, report), [
+      ". dependencies react: latest isn't offered.",
+      '. dependencies zod: range was ^3.24.0 in the plan, now ^3.25.0; re-run nui --json.',
+      'minimist: no pin is offered (workspaces declare different ranges (^1.0.0 vs ^2.0.0) — upgrade each row instead).',
+      'qs: "version" must be one of the offered versions (2.0.0, 2.1.0), not "1.9.0".',
+      'left-pad: not an unused override now; re-run nui --json.',
+    ]);
+  });
+
+  it('refuses a value of the wrong kind in an editable field', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' } });
+    const { report, plan } = await planFor(dir, depsFor({ suggestions: { react: columns('^18.2.0', '^18.3.1', null) }, vulns: [['qs', globalVuln({})]] }));
+    const edited = /** @type {any} */ (copy(plan));
+    edited.packages[0].choice = '^19.0.0';
+    edited.vulnerabilities[0].apply = 'yes';
+
+    assert.deepEqual(await problemsOf(edited, report), [
+      '. dependencies react: "choice" must be "current", "range" or "latest", not "^19.0.0".',
+      'qs: "apply" must be true or false.',
+    ]);
+  });
+
+  describe('a scoped fix', () => {
+    it("resolves each dependent's version to the picker's own spec", async () => {
+      const dir = await projectDir({ dependencies: {} });
+      const qs = scopedQs();
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['qs', qs]] }));
+      const edited = copy(plan);
+      const v = edited.vulnerabilities[0];
+      v.apply = true;
+      present(v.dependents?.find((d) => d.path === 'node_modules/co-body')).version = '6.14.1';
+
+      const resolved = await resolvePlan(edited, report);
+
+      assert.deepEqual(resolved.overrides, { qs: scopedOverrideSelection(qs.instances, [0, 0]) });
+    });
+
+    it("refuses a version that isn't the dependent's own candidate, and a missing dependent", async () => {
+      const dir = await projectDir({ dependencies: {} });
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['qs', scopedQs()]] }));
+      const edited = copy(plan);
+      const v = edited.vulnerabilities[0];
+      v.apply = true;
+      const deps = present(v.dependents);
+      deps[0].version = '6.15.0'; // node_modules/co-body's list has it; x's doesn't
+      deps[1].version = '6.15.0';
+      deps.shift();
+
+      assert.deepEqual(await problemsOf(edited, report), [
+        'qs: dependent node_modules/co-body is missing from the plan; re-run nui --json.',
+        'qs: dependent node_modules/x/node_modules/co-body must take one of 6.14.1, not "6.15.0".',
+      ]);
+    });
+  });
+
+  // Rule 5: in the root the pin silently overwrites the chosen range, and in a
+  // workspace npm rejects the root-level pin with EOVERRIDE.
+  describe('an upgrade and a pin on one package', () => {
+    for (const where of ['root', 'workspace']) {
+      it(`is refused (${where})`, async () => {
+        const manifest = { dependencies: { qs: '^6.10.0' } };
+        const dir = where === 'root'
+          ? await projectDir(manifest)
+          : await projectDir({ workspaces: ['packages/*'] }, { 'packages/api': { name: '@acme/api', ...manifest } });
+        const { report, plan } = await planFor(dir, depsFor({ suggestions: { qs: columns('^6.10.0', '^6.15.0', null) }, vulns: [['qs', globalVuln({})]] }));
+        const edited = copy(plan);
+        edited.packages[0].choice = 'range';
+        edited.vulnerabilities[0].apply = true;
+        const id = edited.packages[0].id;
+
+        assert.deepEqual(await problemsOf(edited, report), [`qs: pick either the upgrade (${id}) or the pin, not both.`]);
+      });
+    }
+  });
+
+  // Rule 6: three `vue` rows in the agent trials.
+  describe('an upgrade an existing override cancels', () => {
+    for (const where of ['root', 'workspace']) {
+      it(`is refused, unless the plan removes that override (${where})`, async () => {
+        const overrides = { vue: '3.5.43' };
+        const dir = where === 'root'
+          ? await projectDir({ dependencies: { vue: '^3.5.40' }, overrides })
+          : await projectDir({ workspaces: ['packages/*'], overrides }, { 'packages/web': { name: '@acme/web', dependencies: { vue: '^3.5.40' } } });
+        const removable = /** @type {[string, RemovableOverride][]} */ ([['vue', { pin: '3.5.43', reason: 'redundant' }]]);
+        const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns('^3.5.40', '^3.5.47', null) }, removable }));
+        const edited = copy(plan);
+        edited.packages[0].choice = 'range';
+        const id = edited.packages[0].id;
+
+        assert.equal(edited.packages[0].override, '3.5.43');
+        assert.deepEqual(await problemsOf(edited, report), [
+          `${id}: overrides pins vue 3.5.43, outside ^3.5.47; bump or remove the override first.`,
+        ]);
+
+        edited.unusedOverrides[0].remove = true;
+        assert.deepEqual(await problemsOf(edited, report), []);
+      });
+    }
+
+    it('accepts an upgrade whose range still admits the pin', async () => {
+      const dir = await projectDir({ dependencies: { vue: '^3.5.40' }, overrides: { vue: '3.5.47' } });
+      const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns('^3.5.40', '^3.5.47', null) } }));
+      const edited = copy(plan);
+      edited.packages[0].choice = 'range';
+
+      assert.deepEqual(await problemsOf(edited, report), []);
+    });
+  });
+
+  // Rule 7: the upgrade replaces that parent version, so the pin matches nothing.
+  describe('a scoped pin keyed to a parent version the plan upgrades', () => {
+    for (const where of ['root', 'workspace']) {
+      it(`is refused (${where})`, async () => {
+        const manifest = { dependencies: { 'co-body': '^6.1.0' } };
+        const dir = where === 'root'
+          ? await projectDir(manifest)
+          : await projectDir({ workspaces: ['packages/*'] }, { 'packages/api': { name: '@acme/api', ...manifest } });
+        const { report, plan } = await planFor(dir, depsFor({ suggestions: { 'co-body': columns('^6.1.0', '^6.2.0', null) }, vulns: [['qs', scopedQs()]] }));
+        const edited = copy(plan);
+        edited.packages[0].choice = 'range';
+        edited.vulnerabilities[0].apply = true;
+
+        assert.deepEqual(await problemsOf(edited, report), [
+          'qs: the pin under "co-body@6.1.0" would match nothing once co-body is upgraded by this plan; pick the pin or the upgrade.',
+        ]);
+      });
+    }
+  });
+
+  describe('warnings', () => {
+    it('flags a pin whose dependent the plan upgrades, which may fix it', async () => {
+      const dir = await projectDir({ dependencies: { nuxt: '^4.6.2' } });
+      const vuln = globalVuln({ instances: [instanceFixture({ parentName: 'nuxt', parentPath: 'node_modules/nuxt', declaredRange: '^1.0.0', installedVersion: '1.0.0', vulnerable: true })] });
+      const { report, plan } = await planFor(dir, depsFor({ suggestions: { nuxt: columns('^4.6.2', '^4.6.4', null) }, vulns: [['@nuxt/vite-builder', vuln]] }));
+      const edited = copy(plan);
+      edited.packages[0].choice = 'range';
+      edited.vulnerabilities[0].apply = true;
+
+      const { warnings } = await resolvePlan(edited, report);
+
+      assert.deepEqual(warnings, [
+        '@nuxt/vite-builder: its dependent nuxt is upgraded by this plan, which may fix it; see the two-pass order in nui --help.',
+      ]);
+    });
+
+    it('flags a pin and a removal on the same key: the pin wins', async () => {
+      const dir = await projectDir({ dependencies: {}, overrides: { 'serialize-javascript': '6.0.0' } });
+      const { report, plan } = await planFor(dir, depsFor({
+        vulns: [['serialize-javascript', globalVuln({})]],
+        removable: [['serialize-javascript', { pin: '6.0.0', reason: 'redundant' }]],
+      }));
+      const edited = copy(plan);
+      edited.vulnerabilities[0].apply = true;
+      edited.unusedOverrides[0].remove = true;
+
+      const { warnings, overrides, removals } = await resolvePlan(edited, report);
+
+      assert.deepEqual(overrides, { 'serialize-javascript': '2.0.0' });
+      assert.deepEqual(removals, ['serialize-javascript']);
+      assert.deepEqual(warnings, ['serialize-javascript: this plan both pins and removes it; the pin wins and the override is rewritten.']);
+    });
+
+    it("stays quiet when the pin and the removal share a key but not a package: both happen", async () => {
+      const dir = await projectDir({ dependencies: {}, overrides: { minimatch: { '.': '3.0.0', 'brace-expansion': '2.1.4' } } });
+      const held = vulnFixture({
+        ...globalVuln({}),
+        pinStrategy: 'scoped',
+        inRangeFix: true,
+        heldBy: [{ key: 'minimatch', pin: '2.1.4' }],
+        instances: [instanceFixture({ parentName: 'p', vulnerable: true, safeCandidates: ['2.1.7'], pinRefusal: { kind: 'shadowed', by: 'minimatch' } })],
+      });
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['brace-expansion', held], ['minimatch', globalVuln({})]] }));
+      const edited = copy(plan);
+      present(present(edited.vulnerabilities.find((v) => v.name === 'brace-expansion')).route).remove = true;
+      present(edited.vulnerabilities.find((v) => v.name === 'minimatch')).apply = true;
+
+      const { warnings, overrides, removals } = await resolvePlan(edited, report);
+
+      assert.deepEqual(overrides, { minimatch: '2.0.0' });
+      assert.deepEqual(removals, [{ key: 'minimatch', pin: '2.1.4', name: 'brace-expansion' }]);
+      assert.deepEqual(warnings, []);
+    });
+  });
+
+  // `--apply` and the picker must stage the same pins: every fixture, every
+  // fixable vulnerability applied with its default.
+  describe('parity with the TUI', () => {
+    for (const name of fixtureNames) {
+      it(`stages exactly what o then Enter stages (${name})`, async () => {
+        const dir = path.join(FIXTURES_DIR, name);
+        const work = await stageFixture(dir);
+        dirs.push(work);
+        const { report } = await reportFixture(work, await readJson(path.join(dir, 'registry.snapshot.json')));
+        const edited = copy(await reportToPlan(report));
+        for (const v of edited.vulnerabilities) v.apply = v.fix === 'global' || v.fix === 'scoped';
+
+        const { overrides } = await resolvePlan(edited, report);
+
+        assert.deepEqual(overrides, overridesFromVulns(present(report.auditResult).vulns));
+      });
+    }
+  });
+});
+
+describe('applyPlan', () => {
+  /** @param {string} name */
+  async function fixture(name) {
+    const dir = path.join(FIXTURES_DIR, name);
+    const work = await stageFixture(dir);
+    dirs.push(work);
+    const { report, deps } = await reportFixture(work, await readJson(path.join(dir, 'registry.snapshot.json')));
+    return { work, plan: copy(await reportToPlan(report)), deps };
+  }
+
+  // The route never runs: `--apply` deletes the listed pins, and the command is
+  // the agent's to run afterwards.
+  it("deletes exactly a route's held pins, and runs nothing but the install", async () => {
+    const { work, plan, deps } = await fixture('held-by-scoped-pins');
+    const before = JSON.parse(await readFile(path.join(work, 'package.json'), 'utf8')).overrides;
+    present(plan.vulnerabilities.find((v) => v.name === 'brace-expansion')?.route).remove = true;
+    /** @type {string[]} */
+    const ran = [];
+
+    const { result } = await applyPlan(plan, { cwd: work, runInstall: async () => (ran.push('npm install'), 0) }, deps);
+
+    const after = JSON.parse(await readFile(path.join(work, 'package.json'), 'utf8')).overrides;
+    const expected = JSON.parse(JSON.stringify(before));
+    for (const key of ['minimatch@5.1.9', 'minimatch@9.0.9']) {
+      delete expected[key]['brace-expansion'];
+      if (Object.keys(expected[key]).length === 0) delete expected[key];
+    }
+    assert.deepEqual(after ?? {}, expected);
+    assert.deepEqual(result.removed, [
+      { name: 'brace-expansion', parent: 'minimatch@5.1.9' },
+      { name: 'brace-expansion', parent: 'minimatch@9.0.9' },
+    ]);
+    assert.deepEqual(ran, ['npm install']);
+    assert.equal(result.install?.code, 0);
+  });
+
+  it('writes nothing on a dry run, and reports what it would write', async () => {
+    const { work, plan, deps } = await fixture('single-version-global');
+    const original = await readFile(path.join(work, 'package.json'), 'utf8');
+    for (const v of plan.vulnerabilities) v.apply = v.fix === 'global';
+
+    const { result } = await applyPlan(plan, { cwd: work, dryRun: true, runInstall: async () => assert.fail('no install on a dry run') }, deps);
+
+    assert.equal(await readFile(path.join(work, 'package.json'), 'utf8'), original);
+    assert.equal(result.dryRun, true);
+    assert.ok(result.overrides.length + result.applied.length > 0);
+    assert.equal(result.install, null);
+  });
+
+  it('skips the install when the toggle is off, asking with the loaded project', async () => {
+    const { work, plan, deps } = await fixture('single-version-global');
+    for (const v of plan.vulnerabilities) v.apply = v.fix === 'global';
+    /** @type {string[]} */
+    const asked = [];
+
+    const { result } = await applyPlan(
+      plan,
+      { cwd: work, install: (project) => (asked.push(project.root.filePath), false), runInstall: async () => assert.fail('install is off') },
+      deps
+    );
+
+    assert.deepEqual(asked, [path.join(work, 'package.json')]);
+    assert.equal(result.install, null);
+  });
+});
+
+describe('exitCodeOf', () => {
+  /** @param {Partial<NonNullable<Extract<ResultDocument, { ok: true }>['install']>> | null} install */
+  const result = (install) =>
+    /** @type {Extract<ResultDocument, { ok: true }>} */ ({
+      install: install && { code: 0, notLanded: [], unmatched: [], stale: [], stillVulnerable: [], staleApplied: [], ...install },
+    });
+
+  it('is 0 with no install, or when every pin landed', () => {
+    assert.equal(exitCodeOf(result(null)), 0);
+    assert.equal(exitCodeOf(result({})), 0);
+  });
+
+  it("is 3 when a pin didn't land or matched nothing", () => {
+    assert.equal(exitCodeOf(result({ notLanded: [/** @type {any} */ ({})] })), 3);
+    assert.equal(exitCodeOf(result({ unmatched: [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }] })), 3);
+  });
+
+  it("is npm's own code when the install failed, and 1 when npm couldn't start", () => {
+    assert.equal(exitCodeOf(result({ code: 217 })), 217);
+    assert.equal(exitCodeOf(result({ code: null })), 1);
+  });
+});

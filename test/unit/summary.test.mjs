@@ -14,6 +14,7 @@ import {
   formatIgnoredConfigNote,
   formatInstallCheck,
   formatStaleApplied,
+  installRouteText,
   isMonorepoProject,
   manifestPathsOf,
 } from '../../src/summary.js';
@@ -462,6 +463,60 @@ describe('formatStaleApplied', () => {
         '  vue  pins 3.5.43: on 4 copies now, 0 before\n' +
         '  eslint-plugin-react-hooks › zod  pins 4.6.7: on 2 copies now, 1 before\n' +
         "If that's not what you want, bump or delete those pins in package.json.\n"
+    );
+  });
+});
+
+describe('formatSummary — a removed held pin', () => {
+  it('names the key it sat under', () => {
+    assert.equal(
+      formatSummary({ removed: [{ name: 'brace-expansion', parent: 'minimatch@9.0.9' }] }),
+      'overrides\n  minimatch@9.0.9 › brace-expansion  removed\n'
+    );
+  });
+});
+
+describe('formatInstallCheck — pins that matched nothing', () => {
+  it('names them and says how to fix them', () => {
+    const out = formatInstallCheck({
+      notLanded: [],
+      unmatched: [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }],
+      stale: [],
+      stillVulnerable: [{ name: 'qs', versions: ['6.16.0'], copies: [], reason: 'unpatched', firstPatched: null }],
+    });
+
+    assert.equal(
+      out,
+      'Matched nothing: no installed package is at the version these keys name, so these pins do nothing.\n' +
+        '  co-body@6.2.0 › qs  pins 6.17.1\n' +
+        'Re-key it to the version installed now, or delete it.\n' +
+        '\n' +
+        'Also still vulnerable:\n' +
+        '  qs 6.16.0 (no patched version)\n'
+    );
+  });
+});
+
+// The result document's one-line route per pin: the advice formatInstallCheck
+// gives, worded by the release that ran.
+describe('installRouteText', () => {
+  const reinstall = 'rm -rf node_modules package-lock.json && npm install';
+
+  it('deletes an in-range pin and updates, on any release', () => {
+    assert.equal(installRouteText({ name: 'qs', inRange: true }, '11.13.0'), 'delete the pin from package.json, then run npm update qs');
+  });
+
+  it('words a pin outside its range by what the release does', () => {
+    const gap = { name: 'minimatch', inRange: false };
+
+    assert.equal(installRouteText(gap, '11.13.0'), `npm 11.13.0's npm update doesn't apply this pin; only a full reinstall does: ${reinstall}`);
+    assert.equal(
+      installRouteText(gap, '11.19.1'),
+      `run npm update minimatch; if the lockfile still has the older version, only a full reinstall applies it: ${reinstall}`
+    );
+    assert.equal(
+      installRouteText(gap, null),
+      `try npm update minimatch; if the lockfile still has the older version, only a full reinstall applies it: ${reinstall}`
     );
   });
 });

@@ -6,7 +6,7 @@
 
 import semver from 'semver';
 
-/** @import { OverrideSpec, PinInstance, PinRefusal, ScopedSpec, Vuln } from './types.js' */
+/** @import { HeldPin, OverrideSpec, PinInstance, PinRefusal, ScopedSpec, Vuln } from './types.js' */
 
 // A vulnerable instance is "pinnable" when it's actually vulnerable, its
 // declared range can accept at least one safe version without a downgrade, and
@@ -111,6 +111,76 @@ export function isPinBlocked(vuln) {
   );
 }
 
+// "a", "a and b", "a, b and c".
+/** @param {string[]} items */
+function listText(items) {
+  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+// `your overrides "minimatch@9.0.9" and "minimatch@5.1.9" pin brace-expansion to 2.1.4`
+/**
+ * @param {HeldPin[]} held
+ * @param {string} name
+ */
+function heldText(held, name) {
+  const keys = listText([...new Set(held.map((h) => `"${h.key}"`))]);
+  const pins = listText([...new Set(held.map((h) => h.pin))]);
+  return held.length > 1 ? `your overrides ${keys} pin ${name} to ${pins}` : `your override ${keys} pins ${name} to ${pins}`;
+}
+
+// The fix that needs no pin, or null when there isn't one. Two cases:
+// - not blocked, and every dependent's newest in-range version is already safe
+//   with nothing of the user's holding the package: `npm update <name>` lands it
+//   (the row hint). In the 2026-11-04 field report, 7 of the 12 pins a run wrote
+//   needed no override (F4);
+// - blocked because npm would ignore or reject the pin, with a fix in range: the
+//   user's own pins that hold the package must go first, since `npm update`
+//   honours them and moves nothing, and without `npm update` npm keeps the locked
+//   version (both measured on npm 10.9.9 and 11.13.0,
+//   test/fixtures/held-by-scoped-pins).
+// Not offered while the user's overrides can't be judged (`heldBy` null), nor
+// while one holds a package that isn't blocked, since that pin may be wanted.
+/**
+ * @param {Vuln} vuln
+ * @param {string} name
+ * @returns {{ removeOverrides: HeldPin[], run: string } | null}
+ */
+export function noPinRoute(vuln, name) {
+  if (!vuln.inRangeFix || vuln.heldBy == null) return null;
+  const run = `npm update ${name}`;
+  if (isPinBlocked(vuln)) return vuln.pinConflict ? null : { removeOverrides: vuln.heldBy, run };
+  return vuln.heldBy.length === 0 ? { removeOverrides: [], run } : null;
+}
+
+// Why `o` is refused on a flagged row, or null when it isn't. Either two
+// manifests in the project declare different ranges for this package and npm
+// honors `overrides` only at the root, so no single entry can fix both —
+// upgrading each workspace's own row is the way out — or npm would ignore or
+// reject every fixable pin. In the second case it leads with the user's
+// overrides when there are any, since they are the real cause, then gives the
+// route (`noPinRoute`). Plain text: the row adds its icon.
+/**
+ * @param {Vuln | null | undefined} vuln
+ * @param {string} name
+ */
+export function pinBlockedReason(vuln, name) {
+  if (!vuln || !isPinBlocked(vuln)) return null;
+  if (!vuln.pinConflict) {
+    const held = vuln.heldBy || [];
+    // Blocked without a conflict means some instance's pin was refused.
+    const refused = /** @type {PinInstance} */ ((vuln.instances || []).find((i) => i.pinRefusal));
+    const lead = held.length > 0 ? heldText(held, name) : pinRefusalText(refused.pinRefusal);
+    const route = noPinRoute(vuln, name);
+    if (!route) return `${lead} — edit overrides by hand`;
+    if (route.removeOverrides.length === 0) return `${lead} — run ${route.run} instead`;
+    return `${lead} — remove ${held.length > 1 ? 'those pins' : 'that pin'}, then run ${route.run}`;
+  }
+  const conflicted = (vuln.instances || []).find((i) => i.conflict);
+  const ranges = conflicted && conflicted.conflictRanges ? conflicted.conflictRanges.join(' vs ') : null;
+  const detail = ranges ? ` (${ranges})` : '';
+  return `workspaces declare different ranges${detail} — upgrade each row instead`;
+}
+
 // Whether a pin to `version` takes a dependent declaring `range` to another
 // major line: outside the range, and outside `^` its lowest version. So an exact
 // "1.16.0" taking 1.16.2 isn't, and "^0.8.8" taking 0.9.0 is. A range that isn't
@@ -126,20 +196,44 @@ function leavesMajor(range, version) {
   return !floor || !semver.satisfies(version, `^${floor.version}`, { includePrerelease: true });
 }
 
+// Every dependent's copy a global pin to `version` governs: whether it's already
+// safe, whether the pin takes it, or keeps it, past the major its dependent
+// declares, and whether the pin lowers it. A global pin moves copies within their
+// major too, and can lower them, which only the agent-mode plan shows in full; the
+// picker shows the major crossings (`crossedDependents`). The root's own edge is
+// left out: for a direct dependency `o` bumps the root's range instead.
+/**
+ * @param {Pick<Vuln, 'instances'>} vuln
+ * @param {string} version
+ */
+export function movedCopies(vuln, version) {
+  return (vuln.instances || [])
+    .filter((i) => i.parentPath !== '')
+    .map((instance) => ({
+      instance,
+      alreadySafe: !instance.vulnerable,
+      crossesMajor: leavesMajor(instance.declaredRange, version),
+      lowers:
+        !!instance.installedVersion &&
+        !!semver.valid(instance.installedVersion) &&
+        !!semver.valid(version) &&
+        semver.gt(instance.installedVersion, version),
+    }));
+}
+
 // The dependents a global pin to `version` takes past the major they declare, and
 // which of them are already safe and would move anyway. The picker used to offer
 // such a pin as a plain version: in the 2026-11-04 field report, a pin to
 // minimatch 11 moved eslint's minimatch@3, which the advisory doesn't affect, and
 // broke five eslint-plugin-react rules that call it as a function (F3). It's
 // still offered, since it also fixed ten vulnerable copies; the picker says what
-// it costs. The root's own edge is left out: for a direct dependency `o` bumps the
-// root's range instead. A dependent already on the pin's line isn't moved by it.
+// it costs. A dependent already on the pin's line isn't moved by it.
 /**
  * @param {Pick<Vuln, 'instances'>} vuln
  * @param {string} version
  */
 export function crossedDependents(vuln, version) {
-  const crossed = (vuln.instances || []).filter((i) => i.parentPath !== '' && leavesMajor(i.declaredRange, version));
+  const crossed = movedCopies(vuln, version).filter((m) => m.crossesMajor).map((m) => m.instance);
   const alreadySafe = crossed.filter(
     (i) =>
       !i.vulnerable &&

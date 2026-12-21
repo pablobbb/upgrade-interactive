@@ -96,19 +96,23 @@ export function npmCommand(args, context = {}) {
 }
 
 /**
- * Runs npm with its output on this process's terminal.
+ * Runs npm with its output on this process's terminal: all of it with `output:
+ * 'inherit'`, or all of it on stderr with `'stderr'`, which keeps stdout for a
+ * JSON document (agent mode's `--json`).
  *
  * @param {string[]} args
- * @param {{ cwd: string }} options
+ * @param {{ cwd: string, output?: 'inherit' | 'stderr' }} options
  * @returns {Promise<number | null>} npm's exit code, or null when it couldn't be started
  */
-export function runNpm(args, { cwd }) {
+export function runNpm(args, { cwd, output = 'inherit' }) {
   return new Promise(/** @param {(code: number | null) => void} resolve */ (resolve) => {
     /** @type {ChildProcess} */
     let child;
     try {
       const how = npmCommand(args);
-      child = spawn(how.command, how.args, { cwd, stdio: 'inherit', windowsVerbatimArguments: how.windowsVerbatimArguments });
+      /** @type {import('node:child_process').StdioOptions} */
+      const stdio = output === 'stderr' ? ['ignore', 2, 2] : 'inherit';
+      child = spawn(how.command, how.args, { cwd, stdio, windowsVerbatimArguments: how.windowsVerbatimArguments });
     } catch {
       resolve(null);
       return;

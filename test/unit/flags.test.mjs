@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveToggle, resolveToggles, parseWorkspaceOptions, TOGGLES } from '../../src/flags.js';
+import { resolveToggle, resolveToggles, parseWorkspaceOptions, parseCliArgs, TOGGLES } from '../../src/flags.js';
 
 /** @import { ToggleName, ToggleSpec } from '../../src/flags.js' */
 
@@ -174,5 +174,63 @@ test('parseWorkspaceOptions', async (t) => {
     const out = parseWorkspaceOptions(['--no-workspaces', '-w', 'packages/a']);
     assert.equal(out.workspaces, false);
     assert.deepEqual(out.filter, ['packages/a']);
+  });
+});
+
+test('parseCliArgs', async (t) => {
+  await t.test('picks the command', () => {
+    assert.equal(parseCliArgs([]).command, 'tui');
+    assert.equal(parseCliArgs(['--no-install', '-w', 'packages/a']).command, 'tui');
+    assert.equal(parseCliArgs(['--json']).command, 'report');
+    assert.equal(parseCliArgs(['--apply', 'plan.json']).command, 'apply');
+    assert.equal(parseCliArgs(['--json', '--help']).command, 'help');
+    assert.equal(parseCliArgs(['-v']).command, 'version');
+  });
+
+  await t.test('reads the plan file in both forms, and - for stdin', () => {
+    assert.equal(parseCliArgs(['--apply', 'plan.json']).applyFile, 'plan.json');
+    assert.equal(parseCliArgs(['--apply=plan.json']).applyFile, 'plan.json');
+    assert.equal(parseCliArgs(['--apply', '-', '--json']).applyFile, '-');
+  });
+
+  await t.test('carries --json and --dry-run', () => {
+    assert.deepEqual(parseCliArgs(['--apply', 'p.json', '--dry-run', '--json']), {
+      command: 'apply',
+      applyFile: 'p.json',
+      dryRun: true,
+      json: true,
+    });
+  });
+
+  await t.test('refuses an unknown option, so a typo never writes', () => {
+    assert.throws(() => parseCliArgs(['--apply', 'p.json', '--dryrun']), /^Error: Unknown option: --dryrun$/);
+    assert.throws(() => parseCliArgs(['-x']), /Unknown option: -x/);
+  });
+
+  await t.test('refuses a stray argument', () => {
+    assert.throws(() => parseCliArgs(['react']), /Unexpected argument: react/);
+  });
+
+  await t.test('refuses an option missing its value', () => {
+    assert.throws(() => parseCliArgs(['-w']), /-w needs a workspace name or path/);
+    assert.throws(() => parseCliArgs(['--workspace', '--json']), /--workspace needs/);
+    assert.throws(() => parseCliArgs(['-w=']), /-w needs/);
+    assert.throws(() => parseCliArgs(['--apply']), /--apply needs a plan file/);
+    assert.throws(() => parseCliArgs(['--apply', '--json']), /--apply needs a plan file/);
+    assert.throws(() => parseCliArgs(['--apply=']), /--apply needs a plan file/);
+  });
+
+  await t.test('refuses --dry-run without --apply', () => {
+    assert.throws(() => parseCliArgs(['--json', '--dry-run']), /--dry-run needs --apply/);
+  });
+
+  await t.test('refuses scope flags with --apply, which takes its scope from the plan', () => {
+    for (const extra of [['-w', 'packages/a'], ['--workspace=packages/a'], ['--no-workspaces'], ['--audit'], ['--no-audit']]) {
+      assert.throws(() => parseCliArgs(['--apply', 'p.json', ...extra]), /takes -w, --no-workspaces and --audit from the plan/, extra.join(' '));
+    }
+  });
+
+  await t.test('accepts the install and section toggles with --apply', () => {
+    assert.equal(parseCliArgs(['--apply', 'p.json', '--no-install', '--section']).command, 'apply');
   });
 });

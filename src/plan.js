@@ -1,0 +1,420 @@
+// Agent mode's `--apply`: validate an edited plan (src/report.js) against the
+// project as it is now, write it through the same writer as the TUI, install, and
+// read the lockfile back.
+//
+// Nothing in the plan is trusted. The report is recomputed, and each choice must
+// be one the pickers would offer now: a column that's offered, a version from the
+// picker's list, a dependent's own candidate. Every problem is collected and
+// reported at once, and if there is any, nothing is written.
+
+import semver from 'semver';
+
+import { loadProject, applyProject } from './package-file.js';
+import { loadInstalledVersions } from './lockfile.js';
+import { checkInstall, staleOverrides, staleOverridesApplied } from './vulnerabilities.js';
+import { runNpm, npmVersion } from './npm.js';
+import { installRouteText, isMonorepoProject } from './summary.js';
+import { buildReport, reportToPlan, PLAN_SCHEMA } from './report.js';
+import { scopedOverrideSelection, pinnableInstances } from './override-select.js';
+
+/**
+ * @import {
+ *   HeldPinRemoval, InstallCheck, LockPackages, OverrideSpec, Overrides, PlanDocument, PlanScope,
+ *   Project, ResultDocument, ResultInstall, StaleOverrideApplied, Vuln, WrittenOverride,
+ * } from './types.js'
+ * @import { Report, ReportDeps } from './report.js'
+ */
+
+/**
+ * @typedef {{
+ *   selections: Map<string, string>,
+ *   overrides: Record<string, OverrideSpec>,
+ *   removals: (string | HeldPinRemoval)[],
+ *   warnings: string[],
+ * }} ResolvedPlan
+ * @typedef {{ check: InstallCheck, npm: string | null, staleApplied: StaleOverrideApplied[] }} InstallInspection
+ */
+
+export const RESULT_SCHEMA = 'upgrade-interactive/result@1';
+
+/** A plan `--apply` refuses, with every reason. */
+export class PlanError extends Error {
+  /** @param {string[]} problems */
+  constructor(problems) {
+    super(problems.join('\n'));
+    this.name = 'PlanError';
+    this.problems = problems;
+  }
+}
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, any>}
+ */
+const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * The scope a plan was made with, or a PlanError when the document isn't a plan.
+ * Checked before anything touches the network.
+ *
+ * @param {unknown} plan
+ * @returns {PlanScope}
+ */
+export function planScope(plan) {
+  if (!isObject(plan)) throw new PlanError(['The plan must be a JSON object, as nui --json prints it.']);
+  if (plan.schema !== PLAN_SCHEMA) {
+    throw new PlanError([`Not an upgrade-interactive plan: "schema" is ${JSON.stringify(plan.schema)}, expected "${PLAN_SCHEMA}".`]);
+  }
+  const scope = plan.scope;
+  if (
+    !isObject(scope) ||
+    typeof scope.workspaces !== 'boolean' ||
+    typeof scope.audit !== 'boolean' ||
+    !Array.isArray(scope.filter) ||
+    !scope.filter.every((f) => typeof f === 'string')
+  ) {
+    throw new PlanError(['The plan\'s "scope" is missing or malformed; re-run nui --json.']);
+  }
+  return { workspaces: scope.workspaces, filter: scope.filter, audit: scope.audit };
+}
+
+/**
+ * The `overrides` slots a spec writes for `name`, as "key\0name": the same slot a
+ * removal names is the one case the writer skips the removal for. A global pin on
+ * a direct dependency writes no slot: the writer bumps its range instead.
+ *
+ * @param {string} name
+ * @param {OverrideSpec} spec
+ * @param {Set<string>} directNames
+ */
+function slotsWritten(name, spec, directNames) {
+  if (typeof spec === 'string') return directNames.has(name) ? [] : [`${name}\0${name}`];
+  return spec.scoped
+    .filter((p) => p.parentName != null || !directNames.has(name))
+    .map((p) => `${p.parentSelector || p.parentName || name}\0${name}`);
+}
+
+/**
+ * Check an edited plan against a fresh report and turn its choices into what the
+ * writer takes. Throws a PlanError listing every problem.
+ *
+ * @param {unknown} plan
+ * @param {Report} report
+ * @returns {Promise<ResolvedPlan>}
+ */
+export async function resolvePlan(plan, report) {
+  planScope(plan);
+  const edited = /** @type {Record<string, any>} */ (plan);
+  if (edited.fingerprint !== report.fingerprint) {
+    throw new PlanError(['The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.']);
+  }
+  const fresh = await reportToPlan(report);
+  /** @type {string[]} */
+  const problems = [];
+  /** @type {string[]} */
+  const warnings = [];
+
+  /**
+   * @param {string} field
+   * @returns {Record<string, any>[]}
+   */
+  const list = (field) => {
+    const value = edited[field];
+    if (value === undefined) return [];
+    if (!Array.isArray(value) || !value.every(isObject)) {
+      problems.push(`"${field}" must be a list of objects, as nui --json prints it.`);
+      return [];
+    }
+    return value;
+  };
+
+  // ---- Upgrades
+  const freshPackages = new Map(fresh.packages.map((p) => [p.id, p]));
+  /** @type {Map<string, string>} */
+  const selections = new Map();
+  /** @type {Map<string, { id: string, range: string }[]>} upgraded package name → its rows */
+  const upgraded = new Map();
+  for (const p of list('packages')) {
+    const { id, choice } = p;
+    if (choice === undefined || choice === 'current') continue;
+    if (choice !== 'range' && choice !== 'latest') {
+      problems.push(`${id}: "choice" must be "current", "range" or "latest", not ${JSON.stringify(choice)}.`);
+      continue;
+    }
+    const now = freshPackages.get(id);
+    if (!now) {
+      problems.push(`${id}: no such package has an upgrade now; re-run nui --json.`);
+      continue;
+    }
+    const value = now.options[/** @type {'range' | 'latest'} */ (choice)];
+    if (value == null) {
+      problems.push(`${id}: ${choice} isn't offered.`);
+      continue;
+    }
+    const planned = isObject(p.options) ? p.options[choice] : undefined;
+    if (planned !== value) {
+      problems.push(`${id}: ${choice} was ${planned ?? 'not offered'} in the plan, now ${value}; re-run nui --json.`);
+      continue;
+    }
+    selections.set(id, value);
+    const rows = upgraded.get(now.name) ?? [];
+    rows.push({ id, range: value });
+    upgraded.set(now.name, rows);
+  }
+
+  // ---- Pins
+  const vulns = report.auditResult?.vulns ?? new Map();
+  const freshVulns = new Map(fresh.vulnerabilities.map((v) => [v.name, v]));
+  const directNames = new Set(report.project.root.descriptors.map((d) => d.name));
+  /** @type {Record<string, OverrideSpec>} */
+  const overrides = {};
+  /** @type {(string | HeldPinRemoval)[]} */
+  const removals = [];
+  for (const v of list('vulnerabilities')) {
+    const { name } = v;
+    if (v.apply !== undefined && typeof v.apply !== 'boolean') problems.push(`${name}: "apply" must be true or false.`);
+    const routeRemove = isObject(v.route) && v.route.remove === true;
+    if (v.apply !== true && !routeRemove) continue;
+    const now = freshVulns.get(name);
+    const vuln = vulns.get(name);
+    if (!now || !vuln) {
+      problems.push(`${name}: not flagged any more; re-run nui --json.`);
+      continue;
+    }
+
+    if (routeRemove) {
+      const route = now.route;
+      /** @param {{ key: string, pin: string }[]} pins */
+      const sig = (pins) => pins.map((h) => `${h.key}\0${h.pin}`).sort().join('\n');
+      const planned = isObject(v.route) && Array.isArray(v.route.removeOverrides) ? v.route.removeOverrides : [];
+      if (!route) problems.push(`${name}: no route is offered now; re-run nui --json.`);
+      else if (sig(planned) !== sig(route.removeOverrides)) {
+        problems.push(`${name}: the route's overrides changed since the plan; re-run nui --json.`);
+      } else {
+        for (const { key, pin } of route.removeOverrides) removals.push({ key, pin, name });
+      }
+    }
+
+    if (v.apply !== true) continue;
+    if (upgraded.has(name)) {
+      problems.push(`${name}: pick either the upgrade (${upgraded.get(name)?.map((r) => r.id).join(', ')}) or the pin, not both.`);
+      continue;
+    }
+    if (now.fix === 'blocked' || now.fix === 'none') {
+      problems.push(`${name}: no pin is offered (${now.reason}).`);
+      continue;
+    }
+    if (now.fix === 'global') {
+      const offered = (now.versions ?? []).map((o) => o.version);
+      if (typeof v.version !== 'string' || !offered.includes(v.version)) {
+        problems.push(`${name}: "version" must be one of the offered versions (${offered.join(', ')}), not ${JSON.stringify(v.version)}.`);
+        continue;
+      }
+      overrides[name] = v.version;
+      continue;
+    }
+    // Scoped: one version per pinnable dependent, matched by path, in the
+    // picker's own order, so the spec comes out of the picker's code path.
+    const planned = Array.isArray(v.dependents) ? v.dependents.filter(isObject) : [];
+    const byPath = new Map(planned.map((d) => [d.path, d]));
+    /** @type {number[]} */
+    const choices = [];
+    let bad = false;
+    const pinnable = pinnableInstances(vuln);
+    for (const i of pinnable) {
+      const d = byPath.get(i.parentPath);
+      if (!d) {
+        problems.push(`${name}: dependent ${i.parentPath} is missing from the plan; re-run nui --json.`);
+        bad = true;
+        continue;
+      }
+      const index = i.safeCandidates.indexOf(d.version);
+      if (index === -1) {
+        problems.push(`${name}: dependent ${i.parentPath} must take one of ${i.safeCandidates.join(', ')}, not ${JSON.stringify(d.version)}.`);
+        bad = true;
+        continue;
+      }
+      choices.push(index);
+    }
+    const known = new Set(pinnable.map((i) => i.parentPath));
+    for (const d of planned) {
+      if (!known.has(d.path)) {
+        problems.push(`${name}: dependent ${d.path} can't be pinned now; re-run nui --json.`);
+        bad = true;
+      }
+    }
+    if (bad) continue;
+    const spec = scopedOverrideSelection(vuln.instances, choices);
+    // A pin keyed to a parent version this plan upgrades away matches nothing.
+    const replaced = spec.scoped.find((p) => p.parentSelector && p.parentName != null && upgraded.has(p.parentName));
+    if (replaced) {
+      problems.push(
+        `${name}: the pin under "${replaced.parentSelector}" would match nothing once ${replaced.parentName} is upgraded by this plan; pick the pin or the upgrade.`
+      );
+      continue;
+    }
+    overrides[name] = spec;
+  }
+
+  // ---- Unused overrides
+  const freshUnused = new Set(fresh.unusedOverrides.map((o) => o.name));
+  for (const o of list('unusedOverrides')) {
+    if (o.remove === undefined || o.remove === false) continue;
+    if (o.remove !== true) {
+      problems.push(`${o.name}: "remove" must be true or false.`);
+      continue;
+    }
+    if (!freshUnused.has(o.name)) problems.push(`${o.name}: not an unused override now; re-run nui --json.`);
+    else removals.push(o.name);
+  }
+
+  // ---- An upgrade an existing override cancels. Removing that override in the
+  // same plan clears it.
+  const removedKeys = new Set(removals.map((r) => (typeof r === 'string' ? r : r.key)));
+  for (const [name, rows] of upgraded) {
+    for (const { id, range } of rows) {
+      const pin = freshPackages.get(id)?.override;
+      if (!pin || !semver.valid(pin) || removedKeys.has(name)) continue;
+      if (!semver.satisfies(pin, range)) {
+        problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
+      }
+    }
+  }
+
+  if (problems.length > 0) throw new PlanError(problems);
+
+  // ---- Warnings: allowed, but worth a second look.
+  for (const name of Object.keys(overrides)) {
+    const vuln = /** @type {Vuln} */ (vulns.get(name));
+    const dependents = [...new Set((vuln.instances || []).map((i) => i.parentName).filter((p) => p != null && upgraded.has(p)))];
+    if (dependents.length > 0) {
+      warnings.push(
+        `${name}: ${dependents.length === 1 ? 'its dependent' : 'its dependents'} ${dependents.join(', ')} ${dependents.length === 1 ? 'is' : 'are'} upgraded by this plan, which may fix it; see the two-pass order in nui --help.`
+      );
+    }
+  }
+  const pinned = new Set(Object.entries(overrides).flatMap(([name, spec]) => slotsWritten(name, spec, directNames)));
+  const clashes = removals
+    .map((r) => (typeof r === 'string' ? { key: r, name: r } : r))
+    .filter((r) => pinned.has(`${r.key}\0${r.name}`))
+    .map((r) => (r.key === r.name ? r.key : `${r.key} › ${r.name}`));
+  for (const slot of [...new Set(clashes)].sort()) {
+    warnings.push(`${slot}: this plan both pins and removes it; the pin wins and the override is rewritten.`);
+  }
+
+  return { selections, overrides, removals, warnings };
+}
+
+/**
+ * What an install left behind, read from the lockfile it wrote: `checkInstall`,
+ * the npm release that ran (asked only when a route depends on it), and, given
+ * the lockfile from before, the older overrides the install applied. Null when
+ * there's no lockfile to read.
+ *
+ * @param {string} rootDir
+ * @param {Overrides | undefined} overrides  the root's overrides as written
+ * @param {WrittenOverride[]} pins
+ * @param {Map<string, Vuln> | null | undefined} vulns
+ * @param {{ before?: LockPackages | null, npm?: string | null }} [options]  `npm` when already known
+ * @returns {Promise<InstallInspection | null>}
+ */
+export async function inspectInstall(rootDir, overrides, pins, vulns, { before = null, npm } = {}) {
+  const installed = await loadInstalledVersions(rootDir);
+  if (!installed) return null;
+  const check = checkInstall(installed.packages, overrides, pins, vulns);
+  const release = npm !== undefined ? npm : check.notLanded.length > 0 ? await npmVersion({ cwd: rootDir }) : null;
+  const staleApplied = before ? staleOverridesApplied(staleOverrides(before, overrides, pins), before, installed.packages) : [];
+  return { check, npm: release, staleApplied };
+}
+
+/**
+ * Validate the plan, write it, install, and read the lockfile back.
+ *
+ * `install` is the run's toggle, or a function of the loaded project, since the
+ * config block that can turn it off lives in the root manifest. The project is
+ * returned beside the result document for the caller's notes.
+ *
+ * @param {unknown} plan
+ * @param {{
+ *   cwd: string,
+ *   dryRun?: boolean,
+ *   install?: boolean | ((project: Project) => boolean),
+ *   installOutput?: 'inherit' | 'stderr',
+ *   loadProject?: typeof loadProject,
+ *   runInstall?: (cwd: string) => Promise<number | null>,
+ * }} options
+ * @param {ReportDeps} [deps]
+ * @returns {Promise<{ result: Extract<ResultDocument, { ok: true }>, project: Project }>}
+ */
+export async function applyPlan(plan, options, deps = {}) {
+  const { cwd, dryRun = false, installOutput = 'inherit' } = options;
+  const scope = planScope(plan);
+  const load = options.loadProject ?? loadProject;
+  const project = await load(cwd, { workspaces: scope.workspaces, filter: scope.filter });
+  const report = await buildReport(project, { audit: scope.audit, scope }, deps);
+  const { selections, overrides, removals, warnings } = await resolvePlan(plan, report);
+  const install = typeof options.install === 'function' ? options.install(project) : options.install ?? true;
+
+  const { applied, overrides: written, removed, alreadyPresent } = await applyProject(
+    project,
+    selections,
+    overrides,
+    removals,
+    { write: !dryRun }
+  );
+  /** @type {Extract<ResultDocument, { ok: true }>} */
+  const result = {
+    schema: RESULT_SCHEMA,
+    ok: true,
+    dryRun,
+    npm: report.npm,
+    applied: applied.map(({ name, field, from, to, workspace }) => ({ name, field, from, to, workspace })),
+    overrides: written,
+    removed,
+    alreadyPresent,
+    warnings,
+    install: null,
+  };
+  const wroteSomething = applied.length > 0 || written.length > 0 || removed.length > 0;
+  if (dryRun || !install || !wroteSomething) return { result, project };
+
+  // Install once, from the root: npm workspaces share the root lockfile.
+  const rootDir = report.rootDir;
+  const before = isMonorepoProject(project) ? await loadInstalledVersions(rootDir) : null;
+  const runInstall = options.runInstall ?? ((dir) => runNpm(['install'], { cwd: dir, output: installOutput }));
+  const code = await runInstall(rootDir);
+  /** @type {ResultInstall} */
+  const outcome = { code, notLanded: [], unmatched: [], stale: [], stillVulnerable: [], staleApplied: [] };
+  if (code === 0) {
+    const inspection = await inspectInstall(
+      rootDir,
+      project.root.json.overrides,
+      [...written, ...alreadyPresent],
+      report.auditResult?.vulns ?? null,
+      { before: before?.packages ?? null, npm: report.npm }
+    );
+    if (inspection) {
+      const { check, npm, staleApplied } = inspection;
+      outcome.notLanded = check.notLanded.map((gap) => ({ ...gap, route: installRouteText(gap, npm) }));
+      outcome.unmatched = check.unmatched;
+      outcome.stale = check.stale;
+      outcome.stillVulnerable = check.stillVulnerable;
+      outcome.staleApplied = staleApplied;
+    }
+  }
+  result.install = outcome;
+  return { result, project };
+}
+
+/**
+ * The process exit code for an applied plan: npm's own when the install failed,
+ * 3 when a pin didn't land, else 0.
+ *
+ * @param {Extract<ResultDocument, { ok: true }>} result
+ */
+export function exitCodeOf(result) {
+  const install = result.install;
+  if (!install) return 0;
+  if (install.code !== 0) return install.code ?? 1;
+  return install.notLanded.length > 0 || install.unmatched.length > 0 ? 3 : 0;
+}

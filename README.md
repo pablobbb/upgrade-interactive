@@ -22,13 +22,16 @@ npm install -g upgrade-interactive
 nui
 ```
 
-Requires Node 18+ and an interactive terminal. Tested on Linux, macOS and Windows.
+Requires Node 18+. The picker needs an interactive terminal; scripts and AI
+agents use [the plan round trip](#scripts-and-ai-agents) instead. Tested on
+Linux, macOS and Windows.
 
 ## What it does
 
 - **Pick upgrades** per package — Current, Range (the newest version your range
-  allows) or Latest — keeping your `^` / `~` / exact modifier. Packages with
-  nothing new are left out.
+  allows; for an exact version, the newest in its major, as yarn does) or Latest
+  — keeping your `^` / `~` / exact modifier. Packages with nothing new are left
+  out.
 - **See vulnerabilities** in direct and transitive dependencies: severity, CVE
   link, affected range and first fixed version.
 - **Fix them with `o`**: pins a safe version via npm `overrides` — per dependent
@@ -45,7 +48,8 @@ Requires Node 18+ and an interactive terminal. Tested on Linux, macOS and Window
 
 On `Enter` it writes your choices to `package.json` and runs `npm install`. It
 then reads the lockfile npm wrote, and names any pin npm didn't apply, with the
-command that lands it on your npm release, and anything still vulnerable. In a
+command that lands it on your npm release, any pin under a `parent@version` key
+that no installed copy of the parent matches, and anything still vulnerable. In a
 workspace repo it also says when the install applied an older override of yours
 that wasn't in effect before.
 
@@ -77,7 +81,10 @@ the config block in `package.json`:
 ```
 
 Also `-w, --workspace <name>` and `--no-workspaces` (see
-[Workspaces](#workspaces)), `-h, --help` and `-v, --version`.
+[Workspaces](#workspaces)), `--json`, `--apply <file>` and `--dry-run` (see
+[Scripts and AI agents](#scripts-and-ai-agents)), `-h, --help` and
+`-v, --version`. An unknown option is an error, so a typo can't change what a run
+writes.
 
 The vulnerability check needs network access; offline, the tool says so and
 upgrades still work.
@@ -105,6 +112,51 @@ offer no pin — upgrade each workspace's row instead. This holds under
 The `workspaces` field supports literal paths, `*` within a path segment, a
 trailing `**` and `!` exclusions — not `?`, `[a-z]`, `{a,b}` or a non-trailing
 `**`. Unlike npm, `*` also matches directories starting with a dot.
+
+## Scripts and AI agents
+
+Without a terminal, `nui` is a round trip: `--json` prints a plan and writes
+nothing, you or an agent edit it, and `--apply` writes it.
+
+```sh
+nui --json > plan.json             # every upgrade, vulnerability and fix
+nui --apply plan.json --dry-run    # check the edits: nothing written or installed
+nui --apply plan.json              # write, npm install, read the lockfile back
+```
+
+An unedited plan writes nothing. The editable fields are a package's `choice`
+(`current`, `range` or `latest`), a vulnerability's `apply` with its `version`
+(a global fix) or each `dependents[].version` (a scoped one), a `route`'s
+`remove`, and an unused override's `remove`. The rest is what the picker shows:
+every advisory range, every copy a global pin moves (`moves`), a `narrowerKey`
+to write by hand, and any pin an override already holds (`override`). `apply`
+only writes a pin. A `route` is a fix that needs none: set its `remove` to delete
+the overrides it lists, then run its command after `--apply`.
+
+`--apply` recomputes everything, and writes nothing if the project changed since
+`--json`, a chosen version moved, or a choice isn't one the picker offers. It
+also refuses an upgrade and a pin on one package, an upgrade an existing override
+cancels, and a scoped pin under a parent the plan upgrades. It warns about a pin
+an upgrade in the plan may make unneeded, and about a pin and a removal on one
+override (the pin wins). So apply upgrades first, then run `--json` again before
+choosing fixes. A dry run can't tell whether npm will apply a pin; the install
+shows that.
+
+`--apply` exits 0 when every pin landed, 1 when it refused the plan, 3 when a pin
+didn't land, and with npm's code when the install failed. With `--json` it prints
+a result document, errors included, and npm's output goes to stderr.
+
+Recipes, each on `plan.json`:
+
+```sh
+# every Range, as r selects it; every Latest, as l does; every fix o offers
+jq '.packages |= map(.choice = if .options.range then "range" else "current" end)' plan.json > edited.json
+jq '.packages |= map(.choice = if .options.latest then "latest" elif .options.range then "range" else "current" end)' plan.json > edited.json
+jq '.vulnerabilities |= map(.apply = (.fix == "global" or .fix == "scoped"))' plan.json > edited.json
+# gates: the audit ran; nothing is left that nui can fix
+jq -e '.audit == "ok"' plan.json
+jq -e '[.vulnerabilities[] | select(.fix == "global" or .fix == "scoped" or .route)] | length == 0' plan.json
+```
 
 ## Notes
 

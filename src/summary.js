@@ -12,8 +12,8 @@ import { npmUpdateAppliesPins } from './npm.js';
 
 /**
  * @import {
- *   AppliedUpgrade, DependencyField, InstallCheck, InstalledCopy, Project, ProjectManifest, StaleOverrideApplied,
- *   WrittenOverride,
+ *   AppliedUpgrade, DependencyField, InstallCheck, InstalledCopy, PinNotLanded, Project, ProjectManifest,
+ *   RemovedOverride, StaleOverrideApplied, WrittenOverride,
  * } from './types.js'
  */
 
@@ -126,7 +126,7 @@ export function formatIgnoredConfigNote(project, resolved = {}) {
  * @param {{
  *   applied?: (AppliedUpgrade & { workspace?: string | null, relPath?: string })[],
  *   overrides?: WrittenOverride[],
- *   removed?: { name: string }[],
+ *   removed?: RemovedOverride[],
  *   alreadyPresent?: WrittenOverride[],
  *   isMonorepo?: boolean,
  * }} [result]
@@ -171,7 +171,8 @@ export function formatSummary({
       out += `  ${target}  ${BECOMES} ${change.to}\n`;
     }
     for (const change of removed) {
-      out += `  ${change.name}  removed\n`;
+      const target = change.parent ? `${change.parent} ${CHILD} ${change.name}` : change.name;
+      out += `  ${target}  removed\n`;
     }
   }
 
@@ -205,10 +206,10 @@ export function formatSummary({
  * its range: run `npm update` where that release applies such pins, skip it where
  * it doesn't, and say "try" where it depends on the tree or wasn't measured.
  *
- * @param {InstallCheck} check
+ * @param {Omit<InstallCheck, 'unmatched'> & Partial<Pick<InstallCheck, 'unmatched'>>} check
  * @param {{ npm?: string | null }} [options]
  */
-export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm = null } = {}) {
+export function formatInstallCheck({ notLanded, unmatched = [], stale, stillVulnerable }, { npm = null } = {}) {
   /** @param {{ name: string, parent: string | null }} p */
   const target = (p) => (p.parent ? `${p.parent} ${CHILD} ${p.name}` : p.name);
   /** @param {InstalledCopy[]} copies */
@@ -287,8 +288,14 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm 
     }
   }
 
+  if (unmatched.length > 0) {
+    let s = 'Matched nothing: no installed package is at the version these keys name, so these pins do nothing.\n';
+    for (const u of unmatched) s += `  ${target(u)}  pins ${u.pin}\n`;
+    sections.push(`${s}Re-key ${unmatched.length === 1 ? 'it' : 'them'} to the version installed now, or delete ${unmatched.length === 1 ? 'it' : 'them'}.\n`);
+  }
+
   if (stillVulnerable.length > 0) {
-    let s = notLanded.length > 0 ? 'Also still vulnerable:\n' : 'Still vulnerable:\n';
+    let s = notLanded.length > 0 || unmatched.length > 0 ? 'Also still vulnerable:\n' : 'Still vulnerable:\n';
     for (const v of stillVulnerable) {
       const why =
         v.reason === 'unpatched'
@@ -301,6 +308,22 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm 
     sections.push(s);
   }
   return sections.join('\n');
+}
+
+/**
+ * The route that lands one pin `checkInstall` found not applied, as one line: the
+ * same advice `formatInstallCheck` gives, worded by the npm release that ran.
+ *
+ * @param {Pick<PinNotLanded, 'name' | 'inRange'>} gap
+ * @param {string | null} [npm]
+ */
+export function installRouteText(gap, npm = null) {
+  const reinstall = 'rm -rf node_modules package-lock.json && npm install';
+  if (gap.inRange) return `delete the pin from package.json, then run npm update ${gap.name}`;
+  const update = npmUpdateAppliesPins(npm);
+  if (update === 'no') return `npm ${npm}'s npm update doesn't apply this pin; only a full reinstall does: ${reinstall}`;
+  const lead = update === 'yes' ? 'run' : 'try';
+  return `${lead} npm update ${gap.name}; if the lockfile still has the older version, only a full reinstall applies it: ${reinstall}`;
 }
 
 /**
