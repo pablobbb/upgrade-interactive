@@ -17,6 +17,15 @@ trials"). Where the build differs from the text below:
 - A route's removal deletes a held pin only while its value still matches.
 - `npmVersion` and `runNpm`'s `output` came from the os-and-npm plan's Phase 1,
   merged before this; `runNpm` has no timeout, since an install can be long.
+- The result document also has `notes`: on a dry run, that only the install
+  shows whether npm applies the pins, the same line text mode prints.
+- The headless integration test's dry run and its comparison with the TUI's
+  writes apply only the fix each fixture was built around (`brace-expansion`),
+  not every `apply`. Against today's registry `stale-transitive-minimatch` also
+  flags `minimatch`, and its top-level pin beside `brace-expansion`'s pins under
+  `minimatch@3.1.5` is a layout the writer refuses, as the TUI would. Applying
+  every fix on every fixture is covered offline, by the parity test in
+  `test/unit/plan.test.mjs`.
 Line references are to `main` @ `ec49666` (2.3.1).
 
 ## Context
@@ -555,6 +564,37 @@ left open, all fixed in `--help`, and in the README where it says the same:
 - what `overridesNotInEffect`, `notes`, `dead` and `redundant` mean, and that
   `crossesMajor` also covers a copy a pin keeps past its major;
 - what to do with one pass only: the dry run's warnings.
+
+**Re-trial, after those fixes.** Fresh copies of `pre`, the same task, and the
+same two models. This time the agents were told not to read project files
+directly, and to report in their final message.
+
+| | Default model | Smaller model (Haiku) |
+| --- | --- | --- |
+| Dry run accepted | yes | yes |
+| Changed only editable fields | yes | yes |
+| Wrong choices | 0 | 3: skipped `basic-ftp`, `css-what` and `glob` |
+| Defensible calls | 17 | 15 |
+
+The default model took Range on the exact versions this time. Haiku skipped the
+three fixes whose pins cross a major, although every copy they move is
+vulnerable and the task excluded only fixes that move safe copies. That's a
+conservative reading of the task, not something the help left open: in the first
+trial, Haiku took the same fixes. Both removed `serialize-javascript`'s
+redundant override instead of pinning it, which the scorer now counts as a fix,
+since `--help` defines "redundant" as leaving no known advisory.
+
+What the reports still found, now fixed:
+- a false warning: a scoped fix under `jsdom` was warned about the `nuxt`
+  upgrade, because the warning looked at every dependent, including copies the
+  fix leaves alone. It now looks only at the dependents a scoped fix pins;
+- `--help` didn't say that `route.run` (`npm update`) moves already-safe copies
+  within their ranges, that the plan's versions start at the picker's defaults,
+  that a global pin rewrites an existing override of that package, or that an
+  override not in effect still cancels an upgrade.
+
+Not re-run after these: the remaining items are one bug and four sentences of
+help, each covered by a test or read back by hand.
 
 ## Related findings (outside this plan)
 
