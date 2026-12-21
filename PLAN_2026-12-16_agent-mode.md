@@ -1,7 +1,8 @@
 # Plan: make upgrade-interactive usable by AI agents
 
-Status: **built** on `feature/agent-mode` (2026-12-21), apart from Verification
-steps 3 to 5 (the capture replay, the repeated agent trial, a TUI run by hand).
+Status: **built** on `feature/agent-mode` (2026-12-21). The capture replay and
+the repeated agent trial ran the same day (see "Capture replay and agent trials,
+2026-12-21"). Verification step 5, a TUI run by hand, is still to do.
 Reviewed, and trialled with two agents, on 2026-12-16 (see "Review" and "Agent
 trials"). Where the build differs from the text below:
 - A pin under a `parent@version` key that matches nothing is a separate list,
@@ -504,6 +505,56 @@ documented, not observed: Claude Code's Edit and Gemini CLI's `replace` need
 exactly one match, Anthropic's text editor tool needs an exact match, Codex's
 `apply_patch` anchors on surrounding lines, and Aider falls back to whole-file
 rewrites for weaker models. The layout above serves all of them.
+
+## Capture replay and agent trials (2026-12-21)
+
+Run on the built `feature/agent-mode`, npm 11.13.0, against today's registry.
+
+**Capture replay.** The 2026-11-04 capture, rebuilt with `scripts/rebuild-capture.mjs`.
+- `--json` on `pre`: 568 lines (184 KB; the trials' prototype was 61 KB, since
+  `versions[].moves` repeats every copy for each offered version). `minimatch`'s
+  default pin moves 18 dependents, 5 of them already safe, with `narrowerKey`
+  `"minimatch@>=7"`. Routes on `fast-uri`, `node-forge`, `qs` and `undici`, as
+  expected, and on `cross-spawn`, `next`, `terser`, `vite` and `ws` too.
+- The run's own pins, applied to the `post` manifests with the root's overrides
+  as in `pre`: `--apply --dry-run` refuses `minimatch` 11.0.4, `glob` 14.0.3 and
+  `node-forge` 1.4.3, which advisories published since then cover, listing the
+  versions offered instead. With those three on their lowest offered version,
+  `--apply --json` (npm lockfile-only, no scripts, via `npm_config_*`) exits 3:
+  5 pins and 6 copies in `notLanded` (`glob` 13.0.6; `minimatch` 10.2.5 and
+  10.2.6; `node-forge` 1.4.0; `qs` 6.16.0; `jsdom` › `undici` 7.30.0), each with
+  npm 11.13.0's route.
+
+**Agent trials.** The same task as on 2026-12-16, two agents starting cold with
+only `./nui` on a copy of `pre`, dry runs allowed, scored by script against
+rules derived from the fresh plan.
+
+| | Default model | Smaller model (Haiku) |
+| --- | --- | --- |
+| Dry run accepted | yes | yes |
+| Changed only editable fields | yes | yes |
+| Wrong choices | 2: Range not taken on two exact versions | 0 |
+| Defensible calls | 17 | 18 |
+
+Both two-passed the `@nuxt/*` pins behind the `nuxt` upgrade, left in-range
+fixes to their routes, skipped `minimatch` for moving safe copies, kept `vue` at
+Current behind its override, and pinned `serialize-javascript` instead of
+removing it. The default model read `package.json` once with `jq`, against the
+rules, and said so; its sandbox refused `report.md`, so it returned the report
+as text.
+
+The two wrong choices are a help-text gap: the default model read the task's
+"newest version its current range allows" literally for an exact version, and
+`--help` didn't say what Range offers there; the README did. What the reports
+left open, all fixed in `--help`, and in the README where it says the same:
+- rule 7 read as refusing any scoped pin under an upgraded parent; it refuses
+  only a `parent@version` key;
+- what Range is for an exact version;
+- that a scoped fix pins every listed dependent;
+- that the plan removes no override other than unused ones and a route's;
+- what `overridesNotInEffect`, `notes`, `dead` and `redundant` mean, and that
+  `crossesMajor` also covers a copy a pin keeps past its major;
+- what to do with one pass only: the dry run's warnings.
 
 ## Related findings (outside this plan)
 
