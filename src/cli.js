@@ -95,32 +95,47 @@ Scripts and AI agents
 
   An unedited plan writes nothing. Edit only these fields:
     packages[].choice                 "current", "range" or "latest"; an option
-                                      that is null isn't offered
+                                      that is null isn't offered. "range" is the
+                                      newest version the range allows; for an
+                                      exact version, the newest in its major, as
+                                      yarn does
     vulnerabilities[].apply           true writes the pin o would stage, with
     vulnerabilities[].version         one of versions[] (fix "global"), or
     ...dependents[].version           one of that dependent's candidates[] (fix
-                                      "scoped"); "blocked" and "none" offer no pin
+                                      "scoped": every listed dependent is pinned,
+                                      none can be left out); "blocked" and "none"
+                                      offer no pin, and say why in reason
     vulnerabilities[].route.remove    true deletes the overrides the route lists
-    unusedOverrides[].remove          true deletes that unused override
+    unusedOverrides[].remove          true deletes that unused override ("dead":
+                                      nothing depends on the package any more;
+                                      "redundant": without it, what npm would
+                                      install has no known advisory)
+  The plan removes no other override: edit those in package.json by hand.
   The rest informs the choice: advisories[].ranges (every vulnerable range),
-  versions[].moves (each copy a global pin moves: alreadySafe, crossesMajor,
-  lowers), narrowerKey (a key to write by hand that spares safe copies),
+  versions[].moves (each copy a global pin governs: alreadySafe; crossesMajor,
+  the pin takes or keeps it past the major its dependent declares; lowers),
+  narrowerKey (a key to write by hand that spares safe copies),
   packages[].override (a pin an override already holds), untouched[] (copies a
-  scoped fix leaves alone, and why).
+  scoped fix leaves alone, and why), overridesNotInEffect[] (overrides in
+  package.json the lockfile doesn't reflect: not unused, and not removable
+  here), notes[] (anything else the run noticed).
 
   apply only writes a pin. A route is a fix that needs no pin: leave apply false,
   set route.remove when route.removeOverrides lists pins, and run route.run
   yourself after --apply. --apply never runs it.
 
   Two passes: apply the upgrades, then run --json again before choosing fixes,
-  so no pin is written for something an upgrade already fixed.
+  so no pin is written for something an upgrade already fixed. With one pass
+  only, --dry-run's warnings name the pins an upgrade in the plan may make
+  unneeded.
 
   --apply recomputes the plan and refuses it, writing nothing, when package.json
   or package-lock.json changed since --json, when a chosen option's value moved,
   when a choice isn't offered, for an upgrade and a pin on one package, for an
-  upgrade an existing override cancels, and for a scoped pin under a parent the
-  plan upgrades. It warns, and goes on, about a pin an upgrade in the plan may
-  make unneeded, and about a pin and a removal on one override (the pin wins).
+  upgrade an existing override cancels, and for a scoped pin under a
+  "parent@version" key when the plan upgrades that parent (a bare parent key is
+  fine). It warns, and goes on, about a pin an upgrade in the plan may make
+  unneeded, and about a pin and a removal on one override (the pin wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
 

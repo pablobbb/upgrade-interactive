@@ -13,8 +13,8 @@
   would offer, writes them with the same writer, runs `npm install`, and reads
   the lockfile back. It refuses a plan made against a different `package.json` or
   lockfile, an upgrade and a pin on one package, an upgrade an existing override
-  cancels, and a scoped pin under a parent the plan upgrades, and writes nothing
-  when it does. It exits 3 when a pin didn't land. Under `--json` every result
+  cancels, and a scoped pin under a `parent@version` key when the plan upgrades
+  that parent, and writes nothing when it does. It exits 3 when a pin didn't land. Under `--json` every result
   and error is a JSON document on stdout, with npm's output on stderr.
 - **The report after `npm install` names a pin that matches nothing**: one under
   a `parent@version` key when no installed copy of the parent is at that version,
