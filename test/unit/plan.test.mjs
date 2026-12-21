@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildReport, reportToPlan } from '../../src/report.js';
-import { resolvePlan, applyPlan, planScope, exitCodeOf, PlanError } from '../../src/plan.js';
+import { resolvePlan, applyPlan, planScope, exitCodeOf, PlanError, DRY_RUN_NOTE } from '../../src/plan.js';
 import { loadProject } from '../../src/package-file.js';
 import { scopedOverrideSelection } from '../../src/override-select.js';
 import {
@@ -231,6 +231,52 @@ describe('resolvePlan', () => {
     ]);
   });
 
+  // A route's `remove` deletes exactly the pins the route listed when the plan
+  // was made, and only while the recomputed route still lists those.
+  describe("a route's remove", () => {
+    /** @param {string} name */
+    async function fixturePlan(name) {
+      const dir = path.join(FIXTURES_DIR, name);
+      const work = await stageFixture(dir);
+      dirs.push(work);
+      const { report } = await reportFixture(work, await readJson(path.join(dir, 'registry.snapshot.json')));
+      return { report, plan: copy(await reportToPlan(report)) };
+    }
+
+    it('deletes the pins the route lists', async () => {
+      const { report, plan } = await fixturePlan('held-by-scoped-pins');
+      present(present(plan.vulnerabilities.find((v) => v.name === 'brace-expansion')).route).remove = true;
+
+      const { removals, overrides } = await resolvePlan(plan, report);
+
+      assert.deepEqual(removals, [
+        { key: 'minimatch@5.1.9', pin: '2.1.4', name: 'brace-expansion' },
+        { key: 'minimatch@9.0.9', pin: '2.1.4', name: 'brace-expansion' },
+      ]);
+      assert.deepEqual(overrides, {});
+    });
+
+    it('is refused when the plan lists other pins than the route does now', async () => {
+      const { report, plan } = await fixturePlan('held-by-scoped-pins');
+      const route = present(present(plan.vulnerabilities.find((v) => v.name === 'brace-expansion')).route);
+      route.remove = true;
+      route.removeOverrides = [route.removeOverrides[0]];
+
+      assert.deepEqual(await problemsOf(plan, report), [
+        "brace-expansion: the route's overrides changed since the plan; re-run nui --json.",
+      ]);
+    });
+
+    it('is refused when no route is offered now', async () => {
+      const { report, plan } = await fixturePlan('global-pin-moves-safe-copies');
+      const v = present(plan.vulnerabilities.find((x) => x.name === 'minimatch'));
+      assert.equal(v.route, null);
+      v.route = { removeOverrides: [{ key: 'minimatch', pin: '10.2.6' }], run: 'npm update minimatch', remove: true };
+
+      assert.deepEqual(await problemsOf(plan, report), ['minimatch: no route is offered now; re-run nui --json.']);
+    });
+  });
+
   describe('a scoped fix', () => {
     it("resolves each dependent's version to the picker's own spec", async () => {
       const dir = await projectDir({ dependencies: {} });
@@ -354,6 +400,28 @@ describe('resolvePlan', () => {
       ]);
     });
 
+    // A scoped fix under jsdom says nothing about nuxt's copy, which it leaves alone.
+    it('ignores an upgraded parent whose copy a scoped fix leaves alone', async () => {
+      const dir = await projectDir({ dependencies: { nuxt: '^4.6.2' } });
+      const undici = vulnFixture({
+        ...globalVuln({}),
+        pinStrategy: 'scoped',
+        instances: [
+          instanceFixture({ parentName: 'jsdom', parentPath: 'node_modules/jsdom', parentVersion: '27.0.0', declaredRange: '^7.0.0', installedVersion: '7.30.0', vulnerable: true, safeCandidates: ['7.30.5'] }),
+          instanceFixture({ parentName: 'nuxt', parentPath: 'node_modules/nuxt', parentVersion: '4.6.2', declaredRange: '^7.0.0', installedVersion: '7.31.0', vulnerable: false, safeCandidates: [] }),
+        ],
+      });
+      const { report, plan } = await planFor(dir, depsFor({ suggestions: { nuxt: columns('^4.6.2', '^4.6.4', null) }, vulns: [['undici', undici]] }));
+      const edited = copy(plan);
+      edited.packages[0].choice = 'range';
+      edited.vulnerabilities[0].apply = true;
+
+      const { warnings, overrides } = await resolvePlan(edited, report);
+
+      assert.deepEqual(Object.keys(overrides), ['undici']);
+      assert.deepEqual(warnings, []);
+    });
+
     it('flags a pin and a removal on the same key: the pin wins', async () => {
       const dir = await projectDir({ dependencies: {}, overrides: { 'serialize-javascript': '6.0.0' } });
       const { report, plan } = await planFor(dir, depsFor({
@@ -447,6 +515,7 @@ describe('applyPlan', () => {
     ]);
     assert.deepEqual(ran, ['npm install']);
     assert.equal(result.install?.code, 0);
+    assert.deepEqual(result.notes, []);
   });
 
   it('writes nothing on a dry run, and reports what it would write', async () => {
@@ -458,6 +527,7 @@ describe('applyPlan', () => {
 
     assert.equal(await readFile(path.join(work, 'package.json'), 'utf8'), original);
     assert.equal(result.dryRun, true);
+    assert.deepEqual(result.notes, [DRY_RUN_NOTE], 'says what a dry run cannot show');
     assert.ok(result.overrides.length + result.applied.length > 0);
     assert.equal(result.install, null);
   });

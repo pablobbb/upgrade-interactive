@@ -151,6 +151,7 @@ describe('nui --apply', () => {
     assert.equal(code, 0);
     const result = /** @type {Extract<ResultDocument, { ok: true }>} */ (JSON.parse(stdout));
     assert.equal(result.dryRun, true);
+    assert.match(result.notes.join('\n'), /Only the install shows whether npm applies the pins/);
     assert.ok(result.overrides.length + result.applied.length > 0, 'the dry run reports what it would write');
     assert.equal(await readManifest(work), before);
   });

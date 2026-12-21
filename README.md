@@ -131,19 +131,20 @@ An unedited plan writes nothing. The editable fields are a package's `choice`
 every advisory range, every copy a global pin moves (`moves`), a `narrowerKey`
 to write by hand, and any pin an override already holds (`override`). `apply`
 only writes a pin. A `route` is a fix that needs none: set its `remove` to delete
-the overrides it lists, then run its command after `--apply`.
+the overrides it lists, then run its command after `--apply`. That command is
+`npm update`, which moves every copy within its range, already-safe ones too.
 
 A scoped fix pins every dependent it lists; only their versions can change. The
 plan removes no override besides unused ones and a route's: edit others by hand.
 
 `--apply` recomputes everything, and writes nothing if the project changed since
 `--json`, a chosen version moved, or a choice isn't one the picker offers. It
-also refuses an upgrade and a pin on one package, an upgrade an existing override
-cancels, and a scoped pin under a `parent@version` key when the plan upgrades
-that parent. It warns about a pin an upgrade in the plan may make unneeded, and
-about a pin and a removal on one override (the pin wins). So apply upgrades
-first, then run `--json` again before choosing fixes. A dry run can't tell
-whether npm will apply a pin; the install shows that.
+also refuses an upgrade and a pin on one package, an upgrade an override cancels
+(in effect or not), and a scoped pin under a `parent@version` key when the plan
+upgrades that parent. It warns about a pin an upgrade in the plan may make
+unneeded, and about a pin and a removal on one override (the pin wins). So apply
+upgrades first, then run `--json` again before choosing fixes. A dry run can't
+tell whether npm will apply a pin; the install shows that.
 
 `--apply` exits 0 when every pin landed, 1 when it refused the plan, 3 when a pin
 didn't land, and with npm's code when the install failed. With `--json` it prints

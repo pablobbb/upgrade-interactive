@@ -557,6 +557,8 @@ export type ResultDocument =
       removed: RemovedOverride[];
       alreadyPresent: WrittenOverride[];
       warnings: string[];
+      /** What the result can't show, such as a dry run's limits. */
+      notes: string[];
       /** Null after `--dry-run` or `--no-install`, or when nothing was written. */
       install: ResultInstall | null;
     }

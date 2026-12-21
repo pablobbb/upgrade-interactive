@@ -37,6 +37,11 @@ import { scopedOverrideSelection, pinnableInstances } from './override-select.js
 
 export const RESULT_SCHEMA = 'upgrade-interactive/result@1';
 
+// A dry run checks everything the writer checks, but whether npm applies a pin
+// is only known once it installs (the 2026-11-04 field report: 5 of 12 pins
+// didn't land).
+export const DRY_RUN_NOTE = 'Dry run: nothing was written. Only the install shows whether npm applies the pins.';
+
 /** A plan `--apply` refuses, with every reason. */
 export class PlanError extends Error {
   /** @param {string[]} problems */
@@ -283,10 +288,14 @@ export async function resolvePlan(plan, report) {
 
   if (problems.length > 0) throw new PlanError(problems);
 
-  // ---- Warnings: allowed, but worth a second look.
-  for (const name of Object.keys(overrides)) {
+  // ---- Warnings: allowed, but worth a second look. Only the dependents the pin
+  // governs count: every copy for a global pin, the pinned ones for a scoped fix,
+  // since an upgrade of a parent whose copy the fix leaves alone changes nothing
+  // about it.
+  for (const [name, spec] of Object.entries(overrides)) {
     const vuln = /** @type {Vuln} */ (vulns.get(name));
-    const dependents = [...new Set((vuln.instances || []).map((i) => i.parentName).filter((p) => p != null && upgraded.has(p)))];
+    const parents = typeof spec === 'string' ? (vuln.instances || []).map((i) => i.parentName) : spec.scoped.map((p) => p.parentName);
+    const dependents = [...new Set(parents.filter((p) => p != null && upgraded.has(p)))];
     if (dependents.length > 0) {
       warnings.push(
         `${name}: ${dependents.length === 1 ? 'its dependent' : 'its dependents'} ${dependents.join(', ')} ${dependents.length === 1 ? 'is' : 'are'} upgraded by this plan, which may fix it; see the two-pass order in nui --help.`
@@ -373,6 +382,7 @@ export async function applyPlan(plan, options, deps = {}) {
     removed,
     alreadyPresent,
     warnings,
+    notes: dryRun ? [DRY_RUN_NOTE] : [],
     install: null,
   };
   const wroteSomething = applied.length > 0 || written.length > 0 || removed.length > 0;

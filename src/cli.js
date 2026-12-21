@@ -104,7 +104,12 @@ Scripts and AI agents
     ...dependents[].version           one of that dependent's candidates[] (fix
                                       "scoped": every listed dependent is pinned,
                                       none can be left out); "blocked" and "none"
-                                      offer no pin, and say why in reason
+                                      offer no pin, and say why in reason. Both
+                                      start at the picker's default: the lowest
+                                      safe version for a global pin, the newest
+                                      candidate for each dependent. A global pin
+                                      rewrites an override already pinning that
+                                      package
     vulnerabilities[].route.remove    true deletes the overrides the route lists
     unusedOverrides[].remove          true deletes that unused override ("dead":
                                       nothing depends on the package any more;
@@ -122,7 +127,9 @@ Scripts and AI agents
 
   apply only writes a pin. A route is a fix that needs no pin: leave apply false,
   set route.remove when route.removeOverrides lists pins, and run route.run
-  yourself after --apply. --apply never runs it.
+  yourself after --apply. --apply never runs it. route.run is npm update: it
+  moves every copy of the package to the newest version its dependent declares,
+  already-safe copies included, and within their ranges.
 
   Two passes: apply the upgrades, then run --json again before choosing fixes,
   so no pin is written for something an upgrade already fixed. With one pass
@@ -132,10 +139,11 @@ Scripts and AI agents
   --apply recomputes the plan and refuses it, writing nothing, when package.json
   or package-lock.json changed since --json, when a chosen option's value moved,
   when a choice isn't offered, for an upgrade and a pin on one package, for an
-  upgrade an existing override cancels, and for a scoped pin under a
-  "parent@version" key when the plan upgrades that parent (a bare parent key is
-  fine). It warns, and goes on, about a pin an upgrade in the plan may make
-  unneeded, and about a pin and a removal on one override (the pin wins).
+  upgrade an override in package.json cancels (in effect or not), and for a
+  scoped pin under a "parent@version" key when the plan upgrades that parent (a
+  bare parent key is fine). It warns, and goes on, about a pin an upgrade in the
+  plan may make unneeded, and about a pin and a removal on one override (the pin
+  wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
 
@@ -457,7 +465,7 @@ async function runApply(args, cli) {
     } else {
       process.stdout.write(formatSummary({ ...result, isMonorepo: isMonorepoProject(project) }));
       if (dryRun) {
-        process.stdout.write('\nDry run: nothing was written. Only the install shows whether npm applies the pins.\n');
+        process.stdout.write(`\n${result.notes.join('\n')}\n`);
       } else if (!wrote) {
         process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
       } else if (!result.install) {
