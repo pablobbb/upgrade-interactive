@@ -10,8 +10,8 @@ import { overrideKeyName, overrideKeySpec, overrideBucketsConflict, risksEoverri
  * @import {
  *   Advisory, AuditResult, BulkAdvisories, DependentRange, Descriptor, HeldPin, InstallCheck,
  *   InstalledCopy, InstalledTree, LockPackage, LockPackages, OverrideObject, OverrideValue,
- *   Overrides, PackageMeta, PinInstance, RemovableOverride, Severity, UnappliedEdge,
- *   UnappliedOverride, Vuln, WrittenOverride,
+ *   Overrides, PackageMeta, PinInstance, RemovableOverride, Severity, StaleOverride,
+ *   StaleOverrideApplied, UnappliedEdge, UnappliedOverride, Vuln, WrittenOverride,
  * } from './types.js'
  */
 
@@ -520,6 +520,59 @@ function unappliedOverrides(packages, overrides) {
 }
 
 /**
+ * Overrides in `overrides` that the lockfile doesn't reflect, apart from this
+ * run's own pins: the user's older pins that were never applied.
+ *
+ * @param {LockPackages | null | undefined} packages
+ * @param {Overrides | null | undefined} overrides
+ * @param {WrittenOverride[]} pins  this run's pins, written or found already present
+ * @returns {StaleOverride[]}
+ */
+export function staleOverrides(packages, overrides, pins) {
+  /** @type {StaleOverride[]} */
+  const out = [];
+  for (const [key, info] of unappliedOverrides(packages, overrides)) {
+    for (const m of info.mandates) {
+      if (pins.some((p) => (p.parent ?? p.name) === key && p.name === m.name)) continue;
+      out.push({
+        name: m.name,
+        parent: key === m.name ? null : key,
+        pin: m.mandated,
+        installed: [...new Set(m.found.map((f) => f.installedVersion))],
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Which of the stale overrides found before an install the install then acted
+ * on: more copies of the package sit on the pinned version afterwards. On npm
+ * 11.19.1 and later, the 2026-11-04 field report's own install put second copies
+ * of `vue` on an old pin this way (docs/2026-12-16-spike-npm-releases.md,
+ * section 5). Read from the two lockfiles, so it holds on any npm release.
+ *
+ * @param {StaleOverride[]} stale  found in the lockfile before the install
+ * @param {LockPackages} before
+ * @param {LockPackages} after
+ * @returns {StaleOverrideApplied[]}
+ */
+export function staleOverridesApplied(stale, before, after) {
+  /**
+   * @param {LockPackages} packages
+   * @param {string} name
+   * @param {string} version
+   */
+  const copiesOn = (packages, name, version) =>
+    Object.entries(packages).filter(
+      ([pkgPath, info]) => info && !info.link && info.version === version && nameFromLockPath(pkgPath) === name
+    ).length;
+  return stale
+    .map((s) => ({ ...s, before: copiesOn(before, s.name, s.pin), after: copiesOn(after, s.name, s.pin) }))
+    .filter((s) => s.after > s.before);
+}
+
+/**
  * What an install left behind, read back from the lockfile it wrote. Offline.
  *
  * The CLI used to run `npm install` and stop. In a workspace project npm can
@@ -598,19 +651,7 @@ export function checkInstall(packages, overrides, pins, vulns) {
     });
   }
 
-  if (check.notLanded.length > 0) {
-    for (const [key, info] of unapplied) {
-      for (const m of info.mandates) {
-        if (pins.some((p) => (p.parent ?? p.name) === key && p.name === m.name)) continue;
-        check.stale.push({
-          name: m.name,
-          parent: key === m.name ? null : key,
-          pin: m.mandated,
-          installed: [...new Set(m.found.map((f) => f.installedVersion))],
-        });
-      }
-    }
-  }
+  if (check.notLanded.length > 0) check.stale = staleOverrides(packages, overrides, pins);
 
   for (const [name, vuln] of vulns || []) {
     const copies = copiesOf(name)

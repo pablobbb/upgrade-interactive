@@ -8,10 +8,12 @@ import semver from 'semver';
 import { TOGGLES } from './flags.js';
 import { INFO, CHILD, BECOMES } from './icons.js';
 import { toPosix } from './workspaces.js';
+import { npmUpdateAppliesPins } from './npm.js';
 
 /**
  * @import {
- *   AppliedUpgrade, DependencyField, InstallCheck, InstalledCopy, Project, ProjectManifest, WrittenOverride,
+ *   AppliedUpgrade, DependencyField, InstallCheck, InstalledCopy, Project, ProjectManifest, StaleOverrideApplied,
+ *   WrittenOverride,
  * } from './types.js'
  */
 
@@ -199,9 +201,14 @@ export function formatSummary({
  * (docs/2026-12-16-spike-npm-releases.md). Both of those can also apply older
  * pins that aren't in effect, so those are named first.
  *
+ * `npm`, the release that ran, is named, and words the route for a pin outside
+ * its range: run `npm update` where that release applies such pins, skip it where
+ * it doesn't, and say "try" where it depends on the tree or wasn't measured.
+ *
  * @param {InstallCheck} check
+ * @param {{ npm?: string | null }} [options]
  */
-export function formatInstallCheck({ notLanded, stale, stillVulnerable }) {
+export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm = null } = {}) {
   /** @param {{ name: string, parent: string | null }} p */
   const target = (p) => (p.parent ? `${p.parent} ${CHILD} ${p.name}` : p.name);
   /** @param {InstalledCopy[]} copies */
@@ -221,7 +228,7 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }) {
   /** @type {string[]} */
   const sections = [];
   if (notLanded.length > 0) {
-    let s = 'Not applied: these pins are in package.json, but the lockfile has older versions.\n';
+    let s = `Not applied${npm ? ` by npm ${npm}` : ''}: these pins are in package.json, but the lockfile has older versions.\n`;
     for (const gap of notLanded) {
       const copies = gap.copies.map((c) => `${c.version} (${declared([c])})`).join(', ');
       s += `  ${target(gap)}  pins ${gap.pin}, lockfile has ${copies}\n`;
@@ -250,14 +257,33 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }) {
     }
     if (outside.length > 0) {
       const one = outside.length === 1;
-      sections.push(
-        'Outside their declared ranges: try\n' +
-          `  npm update ${names(outside)}\n` +
-          `Some npm releases apply ${one ? 'the pin' : 'the pins'} this way. If the lockfile still has the older versions,\n` +
-          `only a full reinstall applies ${one ? 'it' : 'them'}:\n` +
-          '  rm -rf node_modules package-lock.json && npm install\n' +
-          'That re-resolves every dependency and can add new advisories.\n'
-      );
+      const reinstall =
+        '  rm -rf node_modules package-lock.json && npm install\n' +
+        'That re-resolves every dependency and can add new advisories.\n';
+      const update = npmUpdateAppliesPins(npm);
+      if (update === 'no') {
+        sections.push(
+          `Outside their declared ranges: npm ${npm}'s npm update doesn't apply ${one ? 'such a pin' : 'such pins'},\n` +
+            `so only a full reinstall applies ${one ? 'it' : 'them'}:\n` +
+            reinstall
+        );
+      } else if (update === 'yes') {
+        sections.push(
+          'Outside their declared ranges: run\n' +
+            `  npm update ${names(outside)}\n` +
+            `npm ${npm} applies ${one ? 'such a pin' : 'such pins'} this way. If the lockfile still has the older versions,\n` +
+            `only a full reinstall applies ${one ? 'it' : 'them'}:\n` +
+            reinstall
+        );
+      } else {
+        sections.push(
+          'Outside their declared ranges: try\n' +
+            `  npm update ${names(outside)}\n` +
+            `Some npm releases apply ${one ? 'the pin' : 'the pins'} this way. If the lockfile still has the older versions,\n` +
+            `only a full reinstall applies ${one ? 'it' : 'them'}:\n` +
+            reinstall
+        );
+      }
     }
   }
 
@@ -275,4 +301,23 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }) {
     sections.push(s);
   }
   return sections.join('\n');
+}
+
+/**
+ * The older overrides an install acted on (`staleOverridesApplied`), or '' when
+ * it acted on none. They were in package.json all along but not in effect, so the
+ * install changing the tree for them is easy to miss: in the 2026-11-04 field
+ * report's tree, npm 11.19.1 and later added second copies of `vue` on one
+ * (docs/2026-12-16-spike-npm-releases.md, section 5).
+ *
+ * @param {StaleOverrideApplied[]} applied
+ */
+export function formatStaleApplied(applied) {
+  if (applied.length === 0) return '';
+  let s = 'This install also applied older overrides that were not in effect before:\n';
+  for (const a of applied) {
+    const target = a.parent ? `${a.parent} ${CHILD} ${a.name}` : a.name;
+    s += `  ${target}  pins ${a.pin}: on ${a.after} ${a.after === 1 ? 'copy' : 'copies'} now, ${a.before} before\n`;
+  }
+  return `${s}If that's not what you want, bump or delete ${applied.length === 1 ? 'that pin' : 'those pins'} in package.json.\n`;
 }

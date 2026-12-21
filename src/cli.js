@@ -8,14 +8,14 @@ import path from 'node:path';
 import { App } from './components/App.js';
 import { loadProject, applyProject } from './package-file.js';
 import { loadInstalledVersions } from './lockfile.js';
-import { checkInstall } from './vulnerabilities.js';
+import { checkInstall, staleOverrides, staleOverridesApplied } from './vulnerabilities.js';
 import { resolveToggles, parseWorkspaceOptions } from './flags.js';
-import { runNpm } from './npm.js';
+import { runNpm, npmVersion } from './npm.js';
 import {
-  formatSummary, formatIgnoredConfigNote, formatInstallCheck, isMonorepoProject, manifestPathsOf,
+  formatSummary, formatIgnoredConfigNote, formatInstallCheck, formatStaleApplied, isMonorepoProject, manifestPathsOf,
 } from './summary.js';
 
-/** @import { OverrideSpec, Overrides, Vuln, WrittenOverride } from './types.js' */
+/** @import { LockPackages, OverrideSpec, Overrides, Vuln, WrittenOverride } from './types.js' */
 
 /**
  * @typedef {{
@@ -210,26 +210,40 @@ async function main() {
   // Install once, from the project root — npm workspaces share the root
   // lockfile, so a per-workspace install would be wrong. For a standalone
   // project the root dir is just cwd.
+  // The lockfile as it was, so the report can tell which of the user's older,
+  // unapplied overrides this install acted on. Workspace projects only, like the
+  // TUI's "Overrides not in effect": a standalone project applies them by design.
+  const before = isMonorepoProject(project) ? await loadInstalledVersions(rootDir) : null;
   process.stdout.write('\nRunning npm install...\n');
   const code = await runNpmInstall(rootDir);
   // npm saying it finished isn't the same as the pins landing.
-  if (code === 0) await reportInstall(rootDir, rootOverrides, [...overrides, ...alreadyPresent], result.vulns);
+  if (code === 0) {
+    await reportInstall(rootDir, rootOverrides, [...overrides, ...alreadyPresent], result.vulns, before?.packages ?? null);
+  }
 }
 
 /**
  * Print what the install left behind (see `checkInstall`): pins npm didn't apply,
- * the routes that land them, and what's still vulnerable. Silent when there's
- * nothing to say or no lockfile to read.
+ * the routes that land them, and what's still vulnerable, naming the npm release
+ * when the route depends on it. Given the lockfile from before the install, also
+ * the older overrides the install applied. Silent when there's nothing to say or
+ * no lockfile to read.
  *
  * @param {string} rootDir
  * @param {Overrides | undefined} overrides
  * @param {WrittenOverride[]} pins
  * @param {Map<string, Vuln> | null} vulns
+ * @param {LockPackages | null} [before]
  */
-async function reportInstall(rootDir, overrides, pins, vulns) {
+async function reportInstall(rootDir, overrides, pins, vulns, before = null) {
   const installed = await loadInstalledVersions(rootDir);
   if (!installed) return;
-  const text = formatInstallCheck(checkInstall(installed.packages, overrides, pins, vulns));
+  const check = checkInstall(installed.packages, overrides, pins, vulns);
+  const npm = check.notLanded.length > 0 ? await npmVersion({ cwd: rootDir }) : null;
+  const applied = before
+    ? formatStaleApplied(staleOverridesApplied(staleOverrides(before, overrides, pins), before, installed.packages))
+    : '';
+  const text = [formatInstallCheck(check, { npm }), applied].filter(Boolean).join('\n');
   if (text) process.stdout.write(`\n${text}`);
 }
 
