@@ -58,7 +58,7 @@
 
 - **An unknown option, a stray argument, or `-w` without a value is now an
   error.** They used to be ignored, so a typo such as `--dryrun` could have
-  written for real.
+  written for real. `-h` still shows the help whatever else is on the line.
 - **With no terminal, the error names `--json` and `--apply`.**
 - The README says what Range offers for an exact version: the newest in its
   major, as yarn does. It used to say "the newest version your range allows".

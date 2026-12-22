@@ -70,16 +70,26 @@ const BARE_OPTIONS = new Set([
 /**
  * Check the whole command line and say what to run. Strict, because nothing else
  * would catch a typo: `--apply plan.json --dryrun` would really write. Throws on
- * an unknown option, a stray argument, an option missing its value, and the
- * combinations that contradict each other.
+ * an unknown option, a stray argument, an option missing its value, `--apply`
+ * given twice, and the combinations that contradict each other. `-h` wins over
+ * all of it.
  *
  * @param {string[]} args
  * @returns {CliArgs}
  */
 export function parseCliArgs(args) {
+  // Asking for help is never an error, whatever else is on the line.
+  if (args.includes('-h') || args.includes('--help')) return { command: 'help', applyFile: null, dryRun: false, json: false };
   /** @type {string | null} */
   let applyFile = null;
   let scoped = false;
+  /** @param {string} file */
+  const setApplyFile = (file) => {
+    // Two plans can't both apply, and keeping the last one would hide the slip.
+    if (applyFile !== null) throw new Error('--apply was given twice; pass one plan');
+    if (file === '') throw new Error('--apply needs a plan file, or - for stdin');
+    applyFile = file;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (BARE_OPTIONS.has(a)) continue;
@@ -95,11 +105,10 @@ export function parseCliArgs(args) {
       const val = args[i + 1];
       // A lone "-" reads the plan from stdin.
       if (val === undefined || (val.startsWith('-') && val !== '-')) throw new Error('--apply needs a plan file, or - for stdin');
-      applyFile = val;
+      setApplyFile(val);
       i++;
     } else if (a.startsWith('--apply=')) {
-      applyFile = a.slice('--apply='.length);
-      if (applyFile === '') throw new Error('--apply needs a plan file, or - for stdin');
+      setApplyFile(a.slice('--apply='.length));
     } else if (a.startsWith('-')) {
       throw new Error(`Unknown option: ${a}`);
     } else {
@@ -119,7 +128,7 @@ export function parseCliArgs(args) {
   }
 
   /** @type {CliArgs['command']} */
-  const command = has('-h', '--help') ? 'help' : has('-v', '--version') ? 'version' : applyFile !== null ? 'apply' : json ? 'report' : 'tui';
+  const command = has('-v', '--version') ? 'version' : applyFile !== null ? 'apply' : json ? 'report' : 'tui';
   return { command, applyFile, dryRun, json };
 }
 

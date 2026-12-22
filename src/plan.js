@@ -17,7 +17,7 @@ import { checkInstall, staleOverrides, staleOverridesApplied } from './vulnerabi
 import { runNpm, npmVersion } from './npm.js';
 import { installRouteText, isMonorepoProject } from './summary.js';
 import { buildReport, reportToPlan, projectFingerprint, PLAN_SCHEMA } from './report.js';
-import { overrideKeyName, risksEoverride } from './override-keys.js';
+import { overrideKeyName, overrideKeySpec, risksEoverride } from './override-keys.js';
 import { scopedOverrideSelection, pinnableInstances } from './override-select.js';
 
 /**
@@ -239,10 +239,12 @@ export async function resolvePlan(plan, report) {
 
     if (routeRemove) {
       const route = now.route;
-      /** @param {{ key: string, pin: string }[]} pins */
+      /** @param {Record<string, any>[]} pins */
       const sig = (pins) => pins.map((h) => `${h.key}\0${h.pin}`).sort().join('\n');
       const planned = isObject(v.route) && Array.isArray(v.route.removeOverrides) ? v.route.removeOverrides : [];
-      if (!route) problems.push(`${name}: no route is offered now; re-run nui --json.`);
+      // Untrusted: an entry that isn't an object is refused, not read.
+      if (!planned.every(isObject)) problems.push(`${name}: "route.removeOverrides" must list the route's pins, as nui --json prints them.`);
+      else if (!route) problems.push(`${name}: no route is offered now; re-run nui --json.`);
       else if (sig(planned) !== sig(route.removeOverrides)) {
         problems.push(`${name}: the route's overrides changed since the plan; re-run nui --json.`);
       } else {
@@ -332,9 +334,14 @@ export async function resolvePlan(plan, report) {
   // otherwise (measured on npm 11.13.0: "^2.1.0" beside "2.1.3" and "^2.1.3"
   // beside "^2.1.0" both fail), so any upgrade there conflicts unless the value is
   // a "$name" reference. Elsewhere the value must fall inside the new range.
-  // A key qualified by a selector ("foo@^1") reaches a root dependency's own edge
-  // too, whenever the new range admits the selector, and the same rule applies
-  // there (`risksEoverride`, src/override-keys.js).
+  // A key qualified by a selector ("foo@^1") reaches a dependency too whenever
+  // the declared range admits the selector: on a root dependency the same
+  // EOVERRIDE rule applies (`risksEoverride`, src/override-keys.js); in a
+  // workspace npm installs the key's value even outside the declared range
+  // (measured on npm 11.13.0: "ms@^2": "2.1.1" beside a workspace's ^2.1.3
+  // installed 2.1.1). A key that pins only children pins the package to its
+  // selector (docs/2026-10-11-spike-override-keys.md, Finding 4), which the new
+  // range admits whenever the key reaches it.
   // Removing the override's top-level slot in the same plan clears it; removing
   // a child pin under the same key doesn't, since the "." slot stays.
   const removedTopLevel = new Set(
@@ -355,15 +362,23 @@ export async function resolvePlan(plan, report) {
           problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
         }
       }
-      if (now.workspace !== null || !isObject(rootOverrides)) continue;
+      if (!isObject(rootOverrides)) continue;
       for (const [key, bucket] of Object.entries(rootOverrides)) {
         if (key === name || overrideKeyName(key) !== name || removedTopLevel.has(key)) continue;
         const held = typeof bucket === 'string' ? bucket : isObject(bucket) ? bucket['.'] : undefined;
         if (typeof held === 'string' && held.startsWith('$')) continue;
-        if (risksEoverride(key, bucket, range)) {
-          problems.push(
-            `${id}: the override "${key}" also applies to ${name} ${range}, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`
-          );
+        if (now.workspace === null) {
+          if (risksEoverride(key, bucket, range)) {
+            problems.push(
+              `${id}: the override "${key}" also applies to ${name} ${range}, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`
+            );
+          }
+          continue;
+        }
+        const selector = overrideKeySpec(key);
+        if (!selector || !semver.validRange(selector) || !semver.intersects(selector, range)) continue;
+        if (typeof held === 'string' && semver.validRange(held) && !semver.subset(held, range)) {
+          problems.push(`${id}: the override "${key}" pins ${name} ${held}, outside ${range}; bump or remove the override first.`);
         }
       }
     }
@@ -447,7 +462,7 @@ export async function applyPlan(plan, options, deps = {}) {
   // the fingerprint needs only the manifests and the lockfile.
   const fingerprint = await projectFingerprint(project, path.dirname(project.root.filePath));
   if (/** @type {Record<string, unknown>} */ (plan).fingerprint !== fingerprint) throw new PlanError([STALE_PLAN]);
-  const report = await buildReport(project, { audit: scope.audit, scope }, deps);
+  const report = await buildReport(project, { audit: scope.audit, scope, fingerprint }, deps);
   const { selections, overrides, removals, warnings } = await resolvePlan(plan, report);
   const install = typeof options.install === 'function' ? options.install(project) : options.install ?? true;
 

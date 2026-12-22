@@ -63,7 +63,8 @@ Options
   -h, --help      Show this help message
   -v, --version   Show the version number
 
-An unknown option is an error, so a typo can't change what a run writes.
+An unknown option is an error, and so is --apply given twice, so a typo can't
+change what a run writes.
 
 Install, audit and sectioning are on by default. Persist a preference either way
 with the NUI_INSTALL / NUI_AUDIT / NUI_SECTION environment variables, or a
@@ -390,12 +391,12 @@ async function runReport(args) {
   }
   const toggles = resolveToggles({ args, env: process.env, config: project.root.json['upgrade-interactive'] });
   // --json uses the audit setting alone: it renders and installs nothing.
-  const note = formatIgnoredConfigNote(project, toggles, ['audit']);
-  if (note) process.stderr.write(note);
+  const ignored = ignoredConfigText(project, toggles, ['audit']);
+  if (ignored) process.stderr.write(`${INFO} ${ignored}\n`);
   let text;
   try {
     const report = await buildReport(project, { audit: toggles.audit, scope: { workspaces, filter, audit: toggles.audit } });
-    const notes = [ignoredConfigText(project, toggles, ['audit'])].filter(Boolean);
+    const notes = ignored ? [ignored] : [];
     if (report.unreachable.length > 0) {
       process.stderr.write(`${INFO} the registry lookup failed for ${report.unreachable.join(', ')}; missing from the plan (unreachable)\n`);
     }

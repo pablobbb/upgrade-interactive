@@ -90,11 +90,12 @@ export async function projectFingerprint(project, rootDir) {
  * TUI does. An audit that throws reads as offline, mirroring App's catch.
  *
  * @param {Project} project
- * @param {{ audit: boolean, scope: PlanScope }} options
+ * @param {{ audit: boolean, scope: PlanScope, fingerprint?: string }} options  `fingerprint`
+ *   when the caller already has it (`--apply` checks it before any network call)
  * @param {ReportDeps} [deps]
  * @returns {Promise<Report>}
  */
-export async function buildReport(project, { audit, scope }, deps = {}) {
+export async function buildReport(project, { audit, scope, fingerprint: known }, deps = {}) {
   // Packages whose registry lookup failed, which the plan must name, as "audit"
   // does for the audit: an upgrade missing from the list this run, or a flagged
   // package whose safe versions couldn't be checked, which would otherwise read
@@ -140,7 +141,7 @@ export async function buildReport(project, { audit, scope }, deps = {}) {
   const [, auditResult, fingerprint, npm] = await Promise.all([
     suggestions,
     auditing,
-    projectFingerprint(project, rootDir),
+    known ?? projectFingerprint(project, rootDir),
     getNpm({ cwd: rootDir }),
   ]);
   const entries = loaded.filter((e) => e !== null);

@@ -220,6 +220,19 @@ test('parseCliArgs', async (t) => {
     assert.throws(() => parseCliArgs(['--apply=']), /--apply needs a plan file/);
   });
 
+  // Asking for help is never an error, whatever else is on the line.
+  await t.test('shows the help beside an argument that would be refused', () => {
+    assert.equal(parseCliArgs(['--foo', '-h']).command, 'help');
+    assert.equal(parseCliArgs(['--apply', '--help']).command, 'help');
+    assert.equal(parseCliArgs(['--json', '--dry-run', '-h']).command, 'help');
+  });
+
+  // Keeping the last plan would hide the slip.
+  await t.test('refuses --apply given twice', () => {
+    assert.throws(() => parseCliArgs(['--apply', 'plan.json', '--apply', 'old.json']), /--apply was given twice; pass one plan/);
+    assert.throws(() => parseCliArgs(['--apply=plan.json', '--apply', '-']), /--apply was given twice/);
+  });
+
   await t.test('refuses --dry-run without --apply', () => {
     assert.throws(() => parseCliArgs(['--json', '--dry-run']), /--dry-run needs --apply/);
   });

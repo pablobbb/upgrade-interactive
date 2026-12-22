@@ -313,6 +313,18 @@ describe('resolvePlan', () => {
       assert.deepEqual(overrides, {});
     });
 
+    // Untrusted input: an entry that isn't an object is a problem, not a crash.
+    it('is refused, not thrown, when the plan lists an entry that isn\'t a pin', async () => {
+      const { report, plan } = await fixturePlan('held-by-scoped-pins');
+      const route = /** @type {any} */ (present(present(plan.vulnerabilities.find((v) => v.name === 'brace-expansion')).route));
+      route.remove = true;
+      route.removeOverrides = [...route.removeOverrides, null];
+
+      assert.deepEqual(await problemsOf(plan, report), [
+        'brace-expansion: "route.removeOverrides" must list the route\'s pins, as nui --json prints them.',
+      ]);
+    });
+
     it('is refused when the plan lists other pins than the route does now', async () => {
       const { report, plan } = await fixturePlan('held-by-scoped-pins');
       const route = present(present(plan.vulnerabilities.find((v) => v.name === 'brace-expansion')).route);
@@ -454,6 +466,24 @@ describe('resolvePlan', () => {
       assert.deepEqual(await problemsOf(edited, report), [
         `${id}: the override "vue@^3" also applies to vue ^3.5.47, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`,
       ]);
+    });
+
+    // npm installs a qualified key's value in a workspace even outside the range
+    // the workspace declares (measured on npm 11.13.0).
+    it('is refused in a workspace when a qualified key covering the new range pins outside it', async () => {
+      const { report, edited, id } = await upgradeVue('workspace', '^3.5.40', { 'vue@^3': '3.5.43' });
+
+      assert.deepEqual(await problemsOf(edited, report), [
+        `${id}: the override "vue@^3" pins vue 3.5.43, outside ^3.5.47; bump or remove the override first.`,
+      ]);
+    });
+
+    it('accepts a workspace upgrade a qualified key pins inside, or doesn\'t reach', async () => {
+      for (const overrides of [{ 'vue@^3': '3.5.48' }, { 'vue@^2': '2.7.16' }, { 'vue@^3': { 'brace-expansion': '2.1.7' } }]) {
+        const { report, edited } = await upgradeVue('workspace', '^3.5.40', overrides);
+
+        assert.deepEqual(await problemsOf(edited, report), [], JSON.stringify(overrides));
+      }
     });
 
     it("accepts an upgrade a qualified key's selector doesn't cover", async () => {

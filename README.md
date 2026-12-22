@@ -83,8 +83,8 @@ the config block in `package.json`:
 Also `-w, --workspace <name>` and `--no-workspaces` (see
 [Workspaces](#workspaces)), `--json`, `--apply <file>` and `--dry-run` (see
 [Scripts and AI agents](#scripts-and-ai-agents)), `-h, --help` and
-`-v, --version`. An unknown option is an error, so a typo can't change what a run
-writes.
+`-v, --version`. An unknown option is an error, and so is `--apply` given twice,
+so a typo can't change what a run writes.
 
 The vulnerability check needs network access; offline, the tool says so and
 upgrades still work.
@@ -124,6 +124,10 @@ nui --apply plan.json --dry-run    # check the edits: nothing written or install
 nui --apply plan.json              # write, npm install, read the lockfile back
 ```
 
+`--apply -` reads the plan from stdin. The plan records the run's scope, so
+`--apply` takes `-w`, `--no-workspaces` and `--audit` from it and refuses them on
+the command line.
+
 An unedited plan writes nothing. The editable fields are a package's `choice`
 (`current`, `range` or `latest`), a vulnerability's `apply` with its `version`
 (a global fix) or each `dependents[].version` (a scoped one), a `route`'s
@@ -158,7 +162,8 @@ a written one: the picker only tells you to run `npm install`.
 `--apply` exits 0 when every pin landed, 1 when it refused the plan and wrote
 nothing, 3 when a pin didn't land or matched no installed package, and 4 when
 `npm install` failed. With `--json` it prints a result document, errors included,
-and npm's output goes to stderr.
+and npm's output goes to stderr. `--json` alone exits 0 whatever the plan holds:
+gate on the plan's contents, as below.
 
 Recipes, each on `plan.json`:
 
