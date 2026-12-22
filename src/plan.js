@@ -20,9 +20,8 @@ import { scopedOverrideSelection, pinnableInstances } from './override-select.js
 /**
  * @import {
  *   HeldPinRemoval, InstallCheck, LockPackages, OverrideSpec, Overrides, PlanDocument, PlanScope,
- *   Project, ResultDocument, ResultInstall, StaleOverrideApplied, Vuln, WrittenOverride,
+ *   Project, Report, ReportDeps, ResultDocument, ResultInstall, StaleOverrideApplied, Vuln, WrittenOverride,
  * } from './types.js'
- * @import { Report, ReportDeps } from './report.js'
  */
 
 /**
@@ -273,14 +272,28 @@ export async function resolvePlan(plan, report) {
     else removals.push(o.name);
   }
 
-  // ---- An upgrade an existing override cancels. Removing that override in the
-  // same plan clears it.
-  const removedKeys = new Set(removals.map((r) => (typeof r === 'string' ? r : r.key)));
+  // ---- An upgrade an existing top-level override cancels. npm puts the
+  // override's value in place of what a manifest declares. On a root dependency
+  // it also insists on the identical string, failing the install with EOVERRIDE
+  // otherwise (measured on npm 11.13.0: "^2.1.0" beside "2.1.3" and "^2.1.3"
+  // beside "^2.1.0" both fail), so any upgrade there conflicts unless the value is
+  // a "$name" reference. Elsewhere the value must fall inside the new range.
+  // Removing the override's top-level slot in the same plan clears it; removing
+  // a child pin under the same key doesn't, since the "." slot stays.
+  const removedTopLevel = new Set(
+    removals.flatMap((r) => (typeof r === 'string' ? [r] : r.key === r.name ? [r.key] : []))
+  );
   for (const [name, rows] of upgraded) {
+    if (removedTopLevel.has(name)) continue;
     for (const { id, range } of rows) {
-      const pin = freshPackages.get(id)?.override;
-      if (!pin || !semver.valid(pin) || removedKeys.has(name)) continue;
-      if (!semver.satisfies(pin, range)) {
+      const now = freshPackages.get(id);
+      const pin = now?.override;
+      if (!now || !pin || pin.startsWith('$')) continue;
+      if (now.workspace === null) {
+        problems.push(
+          `${id}: overrides pins ${name} ${pin}, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$${name}".`
+        );
+      } else if (semver.validRange(pin) && !semver.subset(pin, range)) {
         problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
       }
     }
@@ -385,8 +398,13 @@ export async function applyPlan(plan, options, deps = {}) {
     notes: dryRun ? [DRY_RUN_NOTE] : [],
     install: null,
   };
+  // A pin already in package.json was accepted because the audit still flags the
+  // package: the lockfile doesn't reflect it. So it gets the install and the check
+  // like a written one, and the exit code says whether it landed. The TUI only
+  // says to run npm install, or reads the lockfile in a workspace repo; an agent
+  // needs the exit code to be true.
   const wroteSomething = applied.length > 0 || written.length > 0 || removed.length > 0;
-  if (dryRun || !install || !wroteSomething) return { result, project };
+  if (dryRun || !install || (!wroteSomething && alreadyPresent.length === 0)) return { result, project };
 
   // Install once, from the root: npm workspaces share the root lockfile.
   const rootDir = report.rootDir;
@@ -416,15 +434,21 @@ export async function applyPlan(plan, options, deps = {}) {
   return { result, project };
 }
 
+// Exit codes for `--apply`. 1 is reserved for a plan refused or a run that failed
+// before writing. npm install itself usually fails with 1, so its failure, after
+// package.json was written, gets a code of its own; npm's is in install.code.
+export const EXIT_NOT_LANDED = 3;
+export const EXIT_INSTALL_FAILED = 4;
+
 /**
- * The process exit code for an applied plan: npm's own when the install failed,
- * 3 when a pin didn't land, else 0.
+ * The process exit code for an applied plan: 4 when npm install failed or
+ * couldn't start, 3 when a pin didn't land or matched nothing, else 0.
  *
  * @param {Extract<ResultDocument, { ok: true }>} result
  */
 export function exitCodeOf(result) {
   const install = result.install;
   if (!install) return 0;
-  if (install.code !== 0) return install.code ?? 1;
-  return install.notLanded.length > 0 || install.unmatched.length > 0 ? 3 : 0;
+  if (install.code !== 0) return EXIT_INSTALL_FAILED;
+  return install.notLanded.length > 0 || install.unmatched.length > 0 ? EXIT_NOT_LANDED : 0;
 }

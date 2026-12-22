@@ -19,10 +19,9 @@ import {
 
 /**
  * @import {
- *   InstallCheck, LockPackages, OverrideSpec, Overrides, Project, ResultDocument, StaleOverrideApplied, Vuln,
- *   WrittenOverride,
+ *   CliArgs, InstallCheck, LockPackages, OverrideSpec, Overrides, Project, ResultDocument, StaleOverrideApplied,
+ *   Vuln, WrittenOverride,
  * } from './types.js'
- * @import { CliArgs } from './flags.js'
  */
 
 /**
@@ -139,18 +138,22 @@ Scripts and AI agents
   --apply recomputes the plan and refuses it, writing nothing, when package.json
   or package-lock.json changed since --json, when a chosen option's value moved,
   when a choice isn't offered, for an upgrade and a pin on one package, for an
-  upgrade an override in package.json cancels (in effect or not), and for a
-  scoped pin under a "parent@version" key when the plan upgrades that parent (a
-  bare parent key is fine). It warns, and goes on, about a pin an upgrade in the
-  plan may make unneeded, and about a pin and a removal on one override (the pin
-  wins).
+  upgrade an override in package.json cancels (in effect or not: on a root
+  dependency, any override other than "$name", since npm rejects one that
+  differs from the range), and for a scoped pin under a "parent@version" key
+  when the plan upgrades that parent (a bare parent key is fine). It warns, and
+  goes on, about a pin an upgrade in the plan may make unneeded, and about a pin
+  and a removal on one override (the pin wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
+  A pin already in package.json is installed and checked like a written one.
 
   Exit codes for --apply: 0 written (and every pin landed); 1 refused or failed,
   nothing written; 3 written, but a pin didn't land (install.notLanded, with
-  each pin's route) or matched no installed package (install.unmatched);
-  npm's own code when npm install failed. --json exits 0 whatever the plan holds.
+  each pin's route) or matched no installed package (install.unmatched); 4
+  written, but npm install failed or couldn't start (npm's code in
+  install.code, null when it couldn't start). --json exits 0 whatever the plan
+  holds.
   Under --json, stdout carries only the JSON document, errors included, and npm's
   output goes to stderr.
 
@@ -466,15 +469,19 @@ async function runApply(args, cli) {
       process.stdout.write(formatSummary({ ...result, isMonorepo: isMonorepoProject(project) }));
       if (dryRun) {
         process.stdout.write(`\n${result.notes.join('\n')}\n`);
-      } else if (!wrote) {
-        process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
-      } else if (!result.install) {
-        process.stdout.write('\nUpdated package.json. Run npm install to apply.\n');
-      } else if (result.install.code === null) {
-        process.stderr.write('Failed to run npm install. Run it manually to finish updating your lockfile.\n');
-      } else if (result.install.code === 0) {
-        const text = installText(result.install, result.npm, result.install.staleApplied);
-        if (text) process.stdout.write(`\n${text}`);
+      } else {
+        if (!wrote) process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
+        const written = wrote ? ' package.json was written;' : '';
+        if (!result.install) {
+          process.stdout.write(wrote ? '\nUpdated package.json. Run npm install to apply.\n' : 'Run npm install to apply them.\n');
+        } else if (result.install.code === null) {
+          process.stderr.write(`Failed to run npm install.${written} run it manually to finish updating your lockfile.\n`);
+        } else if (result.install.code !== 0) {
+          process.stderr.write(`npm install failed with exit code ${result.install.code}.${written} run it again once the error is fixed.\n`);
+        } else {
+          const text = installText(result.install, result.npm, result.install.staleApplied);
+          if (text) process.stdout.write(`\n${text}`);
+        }
       }
     }
   }

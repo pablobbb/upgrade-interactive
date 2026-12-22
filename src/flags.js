@@ -6,6 +6,8 @@
 //   4. package.json "upgrade-interactive" config boolean
 //   5. default -> true
 
+/** @import { CliArgs } from './types.js' */
+
 /**
  * @typedef {{ onFlag: string, offFlag: string, envVar: string, configKey: string }} ToggleSpec
  * @typedef {{ args: string[], env: Record<string, string | undefined>, config?: Record<string, unknown> | null }} ToggleSources
@@ -64,15 +66,6 @@ const BARE_OPTIONS = new Set([
   '-v',
   '--version',
 ]);
-
-/**
- * @typedef {{
- *   command: 'tui' | 'report' | 'apply' | 'help' | 'version',
- *   applyFile: string | null,
- *   dryRun: boolean,
- *   json: boolean,
- * }} CliArgs
- */
 
 /**
  * Check the whole command line and say what to run. Strict, because nothing else

@@ -26,6 +26,14 @@ trials"). Where the build differs from the text below:
   `minimatch@3.1.5` is a layout the writer refuses, as the TUI would. Applying
   every fix on every fixture is covered offline, by the parity test in
   `test/unit/plan.test.mjs`.
+- `npm install` failing after the write exits 4, not with npm's code: npm
+  usually fails with 1, which already means "refused, nothing written". npm's
+  code is in `install.code`. (Code review, 2026-12-22.)
+- Rule 6 on a root dependency refuses any upgrade while a top-level override
+  other than `"$name"` holds it: npm 11.13.0 fails the install with EOVERRIDE
+  unless the override is the identical string, so "the pin falls inside the new
+  range" isn't enough there. A route removing only a child pin under the same
+  key doesn't clear it. (Code review, 2026-12-22.)
 Line references are to `main` @ `ec49666` (2.3.1).
 
 ## Context

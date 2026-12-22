@@ -28,28 +28,9 @@ import {
 
 /**
  * @import {
- *   AuditResult, Descriptor, Entry, Overrides, PlanAdvisory, PlanDependent, PlanDocument, PlanPackage,
- *   PlanScope, PlanVulnerability, Project, Suggestion, Vuln,
+ *   AuditArgs, AuditResult, Descriptor, Entry, Overrides, PlanAdvisory, PlanDependent, PlanDocument, PlanPackage,
+ *   PlanScope, PlanVulnerability, Project, Report, ReportDeps, Suggestion, Vuln,
  * } from './types.js'
- */
-
-/**
- * @typedef {{ cwd: string, descriptors: Descriptor[], overrides: Overrides, manifestPaths: readonly string[] }} AuditArgs
- * @typedef {{
- *   loadSuggestions?: (descriptor: Descriptor) => Promise<Suggestion[] | null>,
- *   runAudit?: (args: AuditArgs) => Promise<AuditResult | null | undefined>,
- *   npmVersion?: (options: { cwd: string }) => Promise<string | null>,
- * }} ReportDeps
- * @typedef {{
- *   project: Project,
- *   rootDir: string,
- *   manifestPaths: readonly string[],
- *   entries: Entry[],
- *   auditResult: AuditResult | null,
- *   fingerprint: string,
- *   npm: string | null,
- *   scope: PlanScope,
- * }} Report
  */
 
 export const PLAN_SCHEMA = 'upgrade-interactive/plan@1';

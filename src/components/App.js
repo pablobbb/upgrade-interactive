@@ -13,13 +13,12 @@ import { INFO, UP, DOWN } from '../icons.js';
 
 /**
  * @import {
- *   AuditResult, Descriptor, DisplayRow, Entry, InputDescriptor, OverrideSpec, Overrides,
+ *   AuditArgs, AuditResult, Descriptor, DisplayRow, Entry, InputDescriptor, OverrideSpec, Overrides,
  *   PinInstance, StagedOverride, Suggestion, Vuln,
  * } from '../types.js'
  */
 
 /**
- * @typedef {{ cwd: string, descriptors: Descriptor[], overrides: Overrides, manifestPaths: readonly string[] }} AuditArgs
  * @typedef {AuditResult | null | undefined} AuditOutcome
  * @typedef {{ name: string, originKey: string, originLabel: string | null }
  *   & ({ mode: 'scoped', instances: PinInstance[] } | { mode: 'global', versions: string[], vuln: Vuln })} PickerState

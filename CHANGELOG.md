@@ -14,8 +14,12 @@
   the lockfile back. It refuses a plan made against a different `package.json` or
   lockfile, an upgrade and a pin on one package, an upgrade an existing override
   cancels, and a scoped pin under a `parent@version` key when the plan upgrades
-  that parent, and writes nothing when it does. It exits 3 when a pin didn't land. Under `--json` every result
-  and error is a JSON document on stdout, with npm's output on stderr.
+  that parent, and writes nothing when it does. On a root dependency, any
+  override other than `"$name"` cancels an upgrade, since npm rejects one that
+  differs from the range. A pin already in `package.json` is installed and
+  checked like a written one. It exits 3 when a pin didn't land, and 4 when
+  `npm install` failed after writing. Under `--json` every result and error is
+  a JSON document on stdout, with npm's output on stderr.
 - **The report after `npm install` names a pin that matches nothing**: one under
   a `parent@version` key when no installed copy of the parent is at that version,
   as happens when the same run upgrades the parent. It used to go unreported.

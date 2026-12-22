@@ -145,7 +145,7 @@ export async function reportFixture(work, snapshot) {
   const deps = {
     /** @param {import('../src/types.js').Descriptor} d */
     loadSuggestions: (d) => fetchSuggestions(d, { fetchPackageMeta: stub.fetchPackageMeta }),
-    /** @param {import('../src/report.js').AuditArgs} args */
+    /** @param {import('../src/types.js').AuditArgs} args */
     runAudit: async ({ cwd, descriptors, overrides, manifestPaths }) =>
       computeVulnerabilities({ descriptors, installed: await loadInstalledVersions(cwd), overrides, manifestPaths }, stub),
     npmVersion: async () => '11.13.0',

@@ -141,14 +141,20 @@ plan removes no override besides unused ones and a route's: edit others by hand.
 `--json`, a chosen version moved, or a choice isn't one the picker offers. It
 also refuses an upgrade and a pin on one package, an upgrade an override cancels
 (in effect or not), and a scoped pin under a `parent@version` key when the plan
-upgrades that parent. It warns about a pin an upgrade in the plan may make
-unneeded, and about a pin and a removal on one override (the pin wins). So apply
-upgrades first, then run `--json` again before choosing fixes. A dry run can't
-tell whether npm will apply a pin; the install shows that.
+upgrades that parent. On a root dependency, any override other than `"$name"`
+cancels an upgrade, since npm rejects one that differs from the range
+(`EOVERRIDE`). It warns about a pin an upgrade in the plan may make unneeded, and
+about a pin and a removal on one override (the pin wins). So apply upgrades
+first, then run `--json` again before choosing fixes. A dry run can't tell
+whether npm will apply a pin; the install shows that.
 
-`--apply` exits 0 when every pin landed, 1 when it refused the plan, 3 when a pin
-didn't land, and with npm's code when the install failed. With `--json` it prints
-a result document, errors included, and npm's output goes to stderr.
+A pin you choose that's already in `package.json` is installed and checked like
+a written one: the picker only tells you to run `npm install`.
+
+`--apply` exits 0 when every pin landed, 1 when it refused the plan and wrote
+nothing, 3 when a pin didn't land, and 4 when `package.json` was written but
+`npm install` failed. With `--json` it prints a result document, errors included,
+and npm's output goes to stderr.
 
 Recipes, each on `plan.json`:
 

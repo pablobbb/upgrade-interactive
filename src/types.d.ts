@@ -578,3 +578,40 @@ export type DeepPartial<T> = T extends (infer U)[]
     : T extends object
       ? { [P in keyof T]?: DeepPartial<T[P]> }
       : T;
+
+// ---- Agent mode's internals, shared between modules
+
+/** What the audit is run with: the TUI's and the report's. */
+export interface AuditArgs {
+  cwd: string;
+  descriptors: Descriptor[];
+  overrides: Overrides;
+  manifestPaths: readonly string[];
+}
+
+/** The network and npm calls `buildReport` makes, injectable in tests. */
+export interface ReportDeps {
+  loadSuggestions?: (descriptor: Descriptor) => Promise<Suggestion[] | null>;
+  runAudit?: (args: AuditArgs) => Promise<AuditResult | null | undefined>;
+  npmVersion?: (options: { cwd: string }) => Promise<string | null>;
+}
+
+/** What `buildReport` gathers; `reportToPlan` turns it into the plan. */
+export interface Report {
+  project: Project;
+  rootDir: string;
+  manifestPaths: readonly string[];
+  entries: Entry[];
+  auditResult: AuditResult | null;
+  fingerprint: string;
+  npm: string | null;
+  scope: PlanScope;
+}
+
+/** The command line, as `parseCliArgs` reads it. */
+export interface CliArgs {
+  command: 'tui' | 'report' | 'apply' | 'help' | 'version';
+  applyFile: string | null;
+  dryRun: boolean;
+  json: boolean;
+}

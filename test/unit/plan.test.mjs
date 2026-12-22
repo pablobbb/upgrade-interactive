@@ -20,8 +20,7 @@ import { instanceFixture, suggestionFixture, vulnFixture } from '../typed-fixtur
 import { present } from '../narrow.mjs';
 
 /**
- * @import { AuditResult, PackageJson, PlanDocument, RemovableOverride, ResultDocument, Suggestion, Vuln } from '../../src/types.js'
- * @import { ReportDeps } from '../../src/report.js'
+ * @import { AuditResult, PackageJson, PlanDocument, RemovableOverride, ReportDeps, ResultDocument, Suggestion, Vuln } from '../../src/types.js'
  */
 
 const fixtureNames = await listFixtures();
@@ -91,7 +90,7 @@ async function planFor(dir, deps) {
  * The problems a plan is refused for, or [] when it's accepted.
  *
  * @param {unknown} plan
- * @param {import('../../src/report.js').Report} report
+ * @param {import('../../src/types.js').Report} report
  */
 async function problemsOf(plan, report) {
   try {
@@ -332,35 +331,86 @@ describe('resolvePlan', () => {
 
   // Rule 6: three `vue` rows in the agent trials.
   describe('an upgrade an existing override cancels', () => {
-    for (const where of ['root', 'workspace']) {
-      it(`is refused, unless the plan removes that override (${where})`, async () => {
-        const overrides = { vue: '3.5.43' };
-        const dir = where === 'root'
-          ? await projectDir({ dependencies: { vue: '^3.5.40' }, overrides })
-          : await projectDir({ workspaces: ['packages/*'], overrides }, { 'packages/web': { name: '@acme/web', dependencies: { vue: '^3.5.40' } } });
-        const removable = /** @type {[string, RemovableOverride][]} */ ([['vue', { pin: '3.5.43', reason: 'redundant' }]]);
-        const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns('^3.5.40', '^3.5.47', null) }, removable }));
-        const edited = copy(plan);
-        edited.packages[0].choice = 'range';
-        const id = edited.packages[0].id;
+    /**
+     * A one-package project whose `vue` row the plan upgrades to ^3.5.47.
+     *
+     * @param {'root' | 'workspace'} where
+     * @param {string} declared
+     * @param {Record<string, any>} overrides
+     * @param {[string, RemovableOverride][]} [removable]
+     */
+    async function upgradeVue(where, declared, overrides, removable = []) {
+      const dir = where === 'root'
+        ? await projectDir({ dependencies: { vue: declared }, overrides })
+        : await projectDir({ workspaces: ['packages/*'], overrides }, { 'packages/web': { name: '@acme/web', dependencies: { vue: declared } } });
+      const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns(declared, '^3.5.47', null) }, removable }));
+      const edited = copy(plan);
+      edited.packages[0].choice = 'range';
+      return { report, edited, id: edited.packages[0].id };
+    }
 
-        assert.equal(edited.packages[0].override, '3.5.43');
-        assert.deepEqual(await problemsOf(edited, report), [
-          `${id}: overrides pins vue 3.5.43, outside ^3.5.47; bump or remove the override first.`,
-        ]);
+    /** @param {string} id @param {string} pin */
+    const eoverride = (id, pin) =>
+      `${id}: overrides pins vue ${pin}, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$vue".`;
+
+    it('is refused in a workspace when the pin falls outside the new range, unless the plan removes it', async () => {
+      const { report, edited, id } = await upgradeVue('workspace', '^3.5.40', { vue: '3.5.43' }, [['vue', { pin: '3.5.43', reason: 'redundant' }]]);
+
+      assert.equal(edited.packages[0].override, '3.5.43');
+      assert.deepEqual(await problemsOf(edited, report), [`${id}: overrides pins vue 3.5.43, outside ^3.5.47; bump or remove the override first.`]);
+
+      edited.unusedOverrides[0].remove = true;
+      assert.deepEqual(await problemsOf(edited, report), []);
+    });
+
+    it('is refused in a workspace for a range override the new range doesn\'t cover', async () => {
+      const { report, edited, id } = await upgradeVue('workspace', '^3.5.40', { vue: '^3.5.0' });
+
+      assert.deepEqual(await problemsOf(edited, report), [`${id}: overrides pins vue ^3.5.0, outside ^3.5.47; bump or remove the override first.`]);
+    });
+
+    it('accepts an upgrade in a workspace whose range still covers the pin', async () => {
+      const { report, edited } = await upgradeVue('workspace', '^3.5.40', { vue: '3.5.47' });
+
+      assert.deepEqual(await problemsOf(edited, report), []);
+    });
+
+    // npm 11.13.0 fails the install unless a root dependency's override is the
+    // identical string, so an upgrade conflicts whatever the pin.
+    for (const pin of ['3.5.47', '^3.5.40']) {
+      it(`is refused on a root dependency whatever the override holds (${pin}), unless the plan removes it`, async () => {
+        const { report, edited, id } = await upgradeVue('root', '^3.5.40', { vue: pin }, [['vue', { pin, reason: 'redundant' }]]);
+
+        assert.deepEqual(await problemsOf(edited, report), [eoverride(id, pin)]);
 
         edited.unusedOverrides[0].remove = true;
         assert.deepEqual(await problemsOf(edited, report), []);
       });
     }
 
-    it('accepts an upgrade whose range still admits the pin', async () => {
-      const dir = await projectDir({ dependencies: { vue: '^3.5.40' }, overrides: { vue: '3.5.47' } });
-      const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns('^3.5.40', '^3.5.47', null) } }));
-      const edited = copy(plan);
-      edited.packages[0].choice = 'range';
+    it('accepts an upgrade of a root dependency whose override is "$name"', async () => {
+      const { report, edited } = await upgradeVue('root', '^3.5.40', { vue: '$vue' });
 
       assert.deepEqual(await problemsOf(edited, report), []);
+    });
+
+    // Removing a child pin under the key leaves its "." pin in place.
+    it('is still refused when the plan removes only a child pin under the same key', async () => {
+      const overrides = { vue: { '.': '^3.5.40', 'brace-expansion': '2.1.4' } };
+      const dir = await projectDir({ dependencies: { vue: '^3.5.40' }, overrides });
+      const held = vulnFixture({
+        ...globalVuln({}),
+        pinStrategy: 'scoped',
+        inRangeFix: true,
+        heldBy: [{ key: 'vue', pin: '2.1.4' }],
+        instances: [instanceFixture({ parentName: 'p', vulnerable: true, safeCandidates: ['2.1.7'], pinRefusal: { kind: 'shadowed', by: 'vue' } })],
+      });
+      const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns('^3.5.40', '^3.5.47', null) }, vulns: [['brace-expansion', held]] }));
+      const edited = copy(plan);
+      edited.packages[0].choice = 'range';
+      present(edited.vulnerabilities[0].route).remove = true;
+
+      assert.deepEqual(await problemsOf(edited, report), [eoverride(edited.packages[0].id, '^3.5.40')]);
     });
   });
 
@@ -532,6 +582,26 @@ describe('applyPlan', () => {
     assert.equal(result.install, null);
   });
 
+  // The 2026-11-04 field report's F1: the override is in package.json, but npm
+  // never applied it. Accepting the fix again writes nothing, and only the
+  // install and the lockfile say whether it lands.
+  it('installs and checks a pin that was already in package.json', async () => {
+    const { work, plan, deps } = await fixture('unapplied-override-toplevel');
+    const original = await readFile(path.join(work, 'package.json'), 'utf8');
+    for (const v of plan.vulnerabilities) v.apply = v.fix === 'global';
+    /** @type {string[]} */
+    const ran = [];
+
+    const { result } = await applyPlan(plan, { cwd: work, runInstall: async () => (ran.push('npm install'), 0) }, deps);
+
+    assert.equal(await readFile(path.join(work, 'package.json'), 'utf8'), original);
+    assert.equal(result.alreadyPresent.length, 1);
+    assert.deepEqual(ran, ['npm install']);
+    assert.equal(result.install?.code, 0);
+    assert.equal(present(result.install).notLanded.length, 1, 'the untouched lockfile still holds the old copy');
+    assert.equal(exitCodeOf(result), 3);
+  });
+
   it('skips the install when the toggle is off, asking with the loaded project', async () => {
     const { work, plan, deps } = await fixture('single-version-global');
     for (const v of plan.vulnerabilities) v.apply = v.fix === 'global';
@@ -566,8 +636,10 @@ describe('exitCodeOf', () => {
     assert.equal(exitCodeOf(result({ unmatched: [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }] })), 3);
   });
 
-  it("is npm's own code when the install failed, and 1 when npm couldn't start", () => {
-    assert.equal(exitCodeOf(result({ code: 217 })), 217);
-    assert.equal(exitCodeOf(result({ code: null })), 1);
+  // npm usually fails with 1, which means "refused, nothing written".
+  it("is 4 when npm install failed or couldn't start, after the write", () => {
+    assert.equal(exitCodeOf(result({ code: 1 })), 4);
+    assert.equal(exitCodeOf(result({ code: 217 })), 4);
+    assert.equal(exitCodeOf(result({ code: null })), 4);
   });
 });
