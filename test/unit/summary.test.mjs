@@ -12,6 +12,7 @@ import path from 'node:path';
 import {
   formatSummary,
   formatIgnoredConfigNote,
+  ignoredConfigText,
   formatInstallCheck,
   formatStaleApplied,
   installRouteText,
@@ -193,6 +194,26 @@ describe('formatIgnoredConfigNote', () => {
     const p = project(ws('packages/api', { install: false, audit: false }));
 
     assert.match(formatIgnoredConfigNote(p, { ...ON, audit: false }), /packages\/api\/package\.json \(install\)/);
+  });
+
+  // Agent mode: --json installs and renders nothing, and --apply takes its audit
+  // from the plan, so a workspace's value for those changes nothing.
+  it('considers only the keys the run uses, when given', () => {
+    const p = project(ws('packages/api', { install: false, audit: false, section: false }));
+
+    assert.match(formatIgnoredConfigNote(p, ON, ['audit']), /packages\/api\/package\.json \(audit\)/);
+    assert.equal(formatIgnoredConfigNote(project(ws('packages/api', { audit: false, section: false })), ON, ['install']), '');
+  });
+
+  // The plan's notes[] carries this text, so it must not depend on the icon.
+  it('gives the same note as plain text, without the icon or newline', () => {
+    const p = project(ws('packages/api', { install: false }));
+
+    assert.equal(
+      ignoredConfigText(p, ON),
+      'ignoring "upgrade-interactive" in packages/api/package.json (install) — settings come from the root package.json'
+    );
+    assert.equal(ignoredConfigText(project(), ON), '');
   });
 
   it('ignores non-boolean values, which resolveToggle would not honor either', () => {

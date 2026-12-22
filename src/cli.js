@@ -14,7 +14,7 @@ import { buildReport, reportToPlan, stringifyPlan } from './report.js';
 import { applyPlan, inspectInstall, exitCodeOf, PlanError, RESULT_SCHEMA } from './plan.js';
 import { INFO } from './icons.js';
 import {
-  formatSummary, formatIgnoredConfigNote, formatInstallCheck, formatStaleApplied, isMonorepoProject, manifestPathsOf,
+  formatSummary, formatIgnoredConfigNote, ignoredConfigText, formatInstallCheck, formatStaleApplied, isMonorepoProject, manifestPathsOf,
 } from './summary.js';
 
 /**
@@ -118,7 +118,8 @@ Scripts and AI agents
   The rest informs the choice: advisories[].ranges (every vulnerable range),
   versions[].moves (each copy a global pin governs: alreadySafe; crossesMajor,
   the pin takes or keeps it past the major its dependent declares; lowers),
-  narrowerKey (a key to write by hand that spares safe copies),
+  narrowerKey (a key to write by hand that spares safe copies), unreachable
+  (packages whose registry lookup failed, missing from packages this run),
   packages[].override (a pin an override already holds), untouched[] (copies a
   scoped fix leaves alone, and why), overridesNotInEffect[] (overrides in
   package.json the lockfile doesn't reflect: not unused, and not removable
@@ -371,17 +372,6 @@ function fail(message, json, problems) {
 }
 
 /**
- * The ignored-config note, without its icon or trailing newline, for the plan's
- * `notes`; '' when there's none.
- *
- * @param {Project} project
- * @param {Record<string, boolean>} toggles
- */
-function ignoredConfigNote(project, toggles) {
-  return formatIgnoredConfigNote(project, toggles).replace(/^\S+\s/, '').trim();
-}
-
-/**
  * `nui --json`: print the plan. Writes nothing.
  *
  * @param {string[]} args
@@ -396,12 +386,16 @@ async function runReport(args) {
     return;
   }
   const toggles = resolveToggles({ args, env: process.env, config: project.root.json['upgrade-interactive'] });
-  const note = formatIgnoredConfigNote(project, toggles);
+  // --json uses the audit setting alone: it renders and installs nothing.
+  const note = formatIgnoredConfigNote(project, toggles, ['audit']);
   if (note) process.stderr.write(note);
   let text;
   try {
     const report = await buildReport(project, { audit: toggles.audit, scope: { workspaces, filter, audit: toggles.audit } });
-    const notes = [ignoredConfigNote(project, toggles)].filter(Boolean);
+    const notes = [ignoredConfigText(project, toggles, ['audit'])].filter(Boolean);
+    if (report.unreachable.length > 0) {
+      process.stderr.write(`${INFO} the registry lookup failed for ${report.unreachable.join(', ')}; missing from the plan (unreachable)\n`);
+    }
     text = stringifyPlan(await reportToPlan(report, { notes }));
   } catch (err) {
     fail(/** @type {Error} */ (err).message, true);
@@ -455,7 +449,8 @@ async function runApply(args, cli) {
     return;
   }
   const { result, project } = outcome;
-  const note = formatIgnoredConfigNote(project, toggles);
+  // --apply uses the install setting alone: its audit comes from the plan.
+  const note = formatIgnoredConfigNote(project, toggles, ['install']);
   if (note) process.stderr.write(note);
 
   if (json) {

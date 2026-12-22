@@ -113,6 +113,26 @@ describe('reportToPlan', () => {
     assert.equal((await reportToPlan(await handReport(dir, { audit: false }))).audit, 'skipped');
   });
 
+  // A package whose lookup failed is missing from packages; the plan names it, so
+  // a script can tell it from "nothing new". A 404 isn't a failure.
+  it('names the packages whose registry lookup failed', async () => {
+    const dir = await standalone({ dependencies: { 'left-pad': '^1.0.0', 'is-odd': '^1.0.0', '@acme/private': '^1.0.0' } });
+    const scope = { workspaces: true, filter: [], audit: false };
+    const project = await loadProject(dir, scope);
+    const report = await buildReport(project, { audit: false, scope }, {
+      lookupPackage: async (name) =>
+        name === 'left-pad'
+          ? { meta: { versions: ['1.0.0', '1.3.0'], distTags: { latest: '1.3.0' } }, failed: false }
+          : { meta: null, failed: name === 'is-odd' },
+      npmVersion: async () => '11.13.0',
+    });
+
+    const plan = await reportToPlan(report);
+
+    assert.deepEqual(plan.unreachable, ['is-odd']);
+    assert.deepEqual(plan.packages.map((p) => p.name), ['left-pad']);
+  });
+
   it("lists each package's options, and the pin a top-level override holds for it", async () => {
     const dir = await standalone({ dependencies: { react: '^18.2.0', vue: '3.5.0' }, overrides: { vue: { '.': '3.5.0' } } });
 

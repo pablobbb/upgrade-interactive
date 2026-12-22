@@ -6,7 +6,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchPackageMeta, fetchBulkAdvisories, mapWithConcurrency } from '../../src/registry.js';
+import { fetchPackageMeta, lookupPackage, fetchBulkAdvisories, mapWithConcurrency } from '../../src/registry.js';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
@@ -135,6 +135,31 @@ describe('fetchPackageMeta', () => {
 });
 
 // --- fetchBulkAdvisories ---------------------------------------------------------
+
+// A failed lookup leaves the package out of the plan for this run, and the plan
+// must say so; a package the registry doesn't have (private, say) is no failure.
+describe('lookupPackage', () => {
+  it('fails on a network error, a rate limit or a server error', async () => {
+    stubFetch(() => {
+      throw new Error('ECONNRESET');
+    });
+    assert.deepEqual(await lookupPackage('lookup-net-err'), { meta: null, failed: true });
+
+    stubFetch(() => ({ ok: false, status: 429, json: async () => ({}) }));
+    assert.deepEqual(await lookupPackage('lookup-429'), { meta: null, failed: true });
+
+    stubFetch(() => ({ ok: false, status: 503, json: async () => ({}) }));
+    assert.deepEqual(await lookupPackage('lookup-503'), { meta: null, failed: true });
+  });
+
+  it("doesn't fail for a package the registry doesn't have, or one with no versions", async () => {
+    stubFetch(() => ({ ok: false, status: 404, json: async () => ({}) }));
+    assert.deepEqual(await lookupPackage('lookup-404'), { meta: null, failed: false });
+
+    stubFetch(() => jsonResponse({ versions: {}, 'dist-tags': {} }));
+    assert.deepEqual(await lookupPackage('lookup-empty'), { meta: null, failed: false });
+  });
+});
 
 describe('fetchBulkAdvisories', () => {
   it('reports ok without any request when there is nothing to check', async () => {

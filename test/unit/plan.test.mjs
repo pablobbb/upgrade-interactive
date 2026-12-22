@@ -217,6 +217,19 @@ describe('resolvePlan', () => {
     ]);
   });
 
+  // A failed lookup isn't "no upgrade now": running --json again won't help,
+  // trying again might.
+  it('says when an upgrade is missing because its registry lookup failed', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' } });
+    const { report, plan } = await planFor(dir, depsFor({ suggestions: { react: columns('^18.2.0', '^18.3.1', null) } }));
+    const edited = copy(plan);
+    edited.packages[0].choice = 'range';
+
+    assert.deepEqual(await problemsOf(edited, { ...report, entries: [], unreachable: ['react'] }), [
+      '. dependencies react: the registry lookup for react failed; try again.',
+    ]);
+  });
+
   it('refuses a value of the wrong kind in an editable field', async () => {
     const dir = await projectDir({ dependencies: { react: '^18.2.0' } });
     const { report, plan } = await planFor(dir, depsFor({ suggestions: { react: columns('^18.2.0', '^18.3.1', null) }, vulns: [['qs', globalVuln({})]] }));

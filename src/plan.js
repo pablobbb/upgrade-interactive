@@ -147,7 +147,11 @@ export async function resolvePlan(plan, report) {
     }
     const now = freshPackages.get(id);
     if (!now) {
-      problems.push(`${id}: no such package has an upgrade now; re-run nui --json.`);
+      problems.push(
+        report.unreachable.includes(p.name)
+          ? `${id}: the registry lookup for ${p.name} failed; try again.`
+          : `${id}: no such package has an upgrade now; re-run nui --json.`
+      );
       continue;
     }
     const value = now.options[/** @type {'range' | 'latest'} */ (choice)];

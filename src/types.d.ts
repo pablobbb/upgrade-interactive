@@ -296,6 +296,12 @@ export interface InstallCheck {
   stillVulnerable: StillVulnerable[];
 }
 
+/** A registry lookup: `failed` when it errored, not when the package is absent. */
+export interface PackageLookup {
+  meta: PackageMeta | null;
+  failed: boolean;
+}
+
 export interface AuditResult {
   offline: boolean;
   vulns: Map<string, Vuln>;
@@ -523,6 +529,8 @@ export interface PlanDocument {
   scope: PlanScope;
   fingerprint: string;
   audit: 'ok' | 'offline' | 'skipped';
+  /** Packages whose registry lookup failed, so they're missing from `packages`. */
+  unreachable: string[];
   packages: PlanPackage[];
   vulnerabilities: PlanVulnerability[];
   unusedOverrides: PlanUnusedOverride[];
@@ -592,6 +600,8 @@ export interface AuditArgs {
 /** The network and npm calls `buildReport` makes, injectable in tests. */
 export interface ReportDeps {
   loadSuggestions?: (descriptor: Descriptor) => Promise<Suggestion[] | null>;
+  /** Used when `loadSuggestions` isn't given. */
+  lookupPackage?: (name: string) => Promise<PackageLookup>;
   runAudit?: (args: AuditArgs) => Promise<AuditResult | null | undefined>;
   npmVersion?: (options: { cwd: string }) => Promise<string | null>;
 }
@@ -606,6 +616,8 @@ export interface Report {
   fingerprint: string;
   npm: string | null;
   scope: PlanScope;
+  /** Packages whose registry lookup failed, sorted. */
+  unreachable: string[];
 }
 
 /** The command line, as `parseCliArgs` reads it. */

@@ -129,7 +129,9 @@ An unedited plan writes nothing. The editable fields are a package's `choice`
 (a global fix) or each `dependents[].version` (a scoped one), a `route`'s
 `remove`, and an unused override's `remove`. The rest is what the picker shows:
 every advisory range, every copy a global pin moves (`moves`), a `narrowerKey`
-to write by hand, and any pin an override already holds (`override`). `apply`
+to write by hand, and any pin an override already holds (`override`).
+`unreachable` names the packages whose registry lookup failed, which are missing
+from `packages` for that run. `apply`
 only writes a pin. A `route` is a fix that needs none: set its `remove` to delete
 the overrides it lists, then run its command after `--apply`. That command is
 `npm update`, which moves every copy within its range, already-safe ones too.
@@ -163,8 +165,8 @@ Recipes, each on `plan.json`:
 jq '.packages |= map(.choice = if .options.range then "range" else "current" end)' plan.json > edited.json
 jq '.packages |= map(.choice = if .options.latest then "latest" elif .options.range then "range" else "current" end)' plan.json > edited.json
 jq '.vulnerabilities |= map(.apply = (.fix == "global" or .fix == "scoped"))' plan.json > edited.json
-# gates: the audit ran; nothing is left that nui can fix
-jq -e '.audit == "ok"' plan.json
+# gates: the audit ran and every package was looked up; nothing is left that nui can fix
+jq -e '.audit == "ok" and (.unreachable | length == 0)' plan.json
 jq -e '[.vulnerabilities[] | select(.fix == "global" or .fix == "scoped" or .route)] | length == 0' plan.json
 ```
 

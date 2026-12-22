@@ -244,7 +244,7 @@ describe('the README recipes', () => {
     range: `jq '.packages |= map(.choice = if .options.range then "range" else "current" end)'`,
     latest: `jq '.packages |= map(.choice = if .options.latest then "latest" elif .options.range then "range" else "current" end)'`,
     fixes: `jq '.vulnerabilities |= map(.apply = (.fix == "global" or .fix == "scoped"))'`,
-    audited: `jq -e '.audit == "ok"'`,
+    audited: `jq -e '.audit == "ok" and (.unreachable | length == 0)'`,
     clean: `jq -e '[.vulnerabilities[] | select(.fix == "global" or .fix == "scoped" or .route)] | length == 0'`,
   };
 
@@ -291,6 +291,7 @@ describe('the README recipes', () => {
 
     assert.equal(run(RECIPES.audited, JSON.stringify({ ...plan, audit: 'ok' })).code, 0);
     assert.equal(run(RECIPES.audited, JSON.stringify({ ...plan, audit: 'offline' })).code, 1);
+    assert.equal(run(RECIPES.audited, JSON.stringify({ ...plan, audit: 'ok', unreachable: ['left-pad'] })).code, 1);
     assert.equal(run(RECIPES.clean, JSON.stringify({ ...plan, vulnerabilities: [] })).code, 0);
     assert.equal(run(RECIPES.clean, text).code, plan.vulnerabilities.some((v) => v.fix === 'global' || v.fix === 'scoped' || v.route) ? 1 : 0);
   });

@@ -88,22 +88,38 @@ export function manifestPathsOf(project, lockfileDir) {
  * `--no-workspaces` loads a single manifest as the root, so this is silent there,
  * exactly as it is for a standalone project.
  *
+ * `keys` limits the note to the settings the run uses: agent mode has no
+ * rendering, `--json` installs nothing, and `--apply` takes its audit from the
+ * plan, so naming those would be wrong.
+ *
  * @param {{ root: ManifestConfig, manifests?: ManifestConfig[] }} project
  * @param {Record<string, boolean>} [resolved]
+ * @param {readonly string[]} [keys]  the settings to consider; every toggle by default
  */
-export function formatIgnoredConfigNote(project, resolved = {}) {
+export function formatIgnoredConfigNote(project, resolved = {}, keys) {
+  const text = ignoredConfigText(project, resolved, keys);
+  return text ? `${INFO} ${text}\n` : '';
+}
+
+/**
+ * The same note as plain text, without the icon or newline, for the plan's
+ * `notes`; '' when there's none.
+ *
+ * @param {{ root: ManifestConfig, manifests?: ManifestConfig[] }} project
+ * @param {Record<string, boolean>} [resolved]
+ * @param {readonly string[]} [keys]
+ */
+export function ignoredConfigText(project, resolved = {}, keys = Object.keys(TOGGLES)) {
   /** @type {{ relPath: string, keys: string[] }[]} */
   const ignored = [];
   for (const manifest of project.manifests || []) {
     if (manifest === project.root) continue;
     const config = manifest.json && manifest.json['upgrade-interactive'];
     if (!config || typeof config !== 'object') continue;
-    const keys = Object.keys(TOGGLES).filter(
-      (key) => typeof config[key] === 'boolean' && config[key] !== resolved[key]
-    );
-    if (keys.length === 0) continue;
+    const lost = keys.filter((key) => typeof config[key] === 'boolean' && config[key] !== resolved[key]);
+    if (lost.length === 0) continue;
     // POSIX on every platform, like every other path the tool prints.
-    ignored.push({ relPath: toPosix(manifest.relPath || ''), keys });
+    ignored.push({ relPath: toPosix(manifest.relPath || ''), keys: lost });
   }
   if (ignored.length === 0) return '';
 
@@ -114,7 +130,7 @@ export function formatIgnoredConfigNote(project, resolved = {}) {
   const list = ignored
     .map((m) => `${single ? `${m.relPath}/package.json` : m.relPath} (${m.keys.join(', ')})`)
     .join(', ');
-  return `${INFO} ignoring "upgrade-interactive" in ${list} — settings come from the root package.json\n`;
+  return `ignoring "upgrade-interactive" in ${list} — settings come from the root package.json`;
 }
 
 /**

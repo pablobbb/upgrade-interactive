@@ -17,7 +17,7 @@ import semver from 'semver';
 import { loadInstalledVersions } from './lockfile.js';
 import { computeVulnerabilities } from './vulnerabilities.js';
 import { fetchSuggestions } from './semver-suggest.js';
-import { mapWithConcurrency } from './registry.js';
+import { mapWithConcurrency, lookupPackage } from './registry.js';
 import { manifestPathsOf } from './summary.js';
 import { npmVersion } from './npm.js';
 import {
@@ -94,7 +94,21 @@ export async function projectFingerprint(project, rootDir) {
  * @returns {Promise<Report>}
  */
 export async function buildReport(project, { audit, scope }, deps = {}) {
-  const loadSuggestions = deps.loadSuggestions ?? fetchSuggestions;
+  // Packages whose registry lookup failed: missing from the plan this run, which
+  // must say so, as "audit" does for the audit. A 404 isn't a failure.
+  /** @type {Set<string>} */
+  const unreachable = new Set();
+  const lookup = deps.lookupPackage ?? lookupPackage;
+  const loadSuggestions =
+    deps.loadSuggestions ??
+    ((/** @type {Descriptor} */ d) =>
+      fetchSuggestions(d, {
+        fetchPackageMeta: async (name) => {
+          const { meta, failed } = await lookup(name);
+          if (failed) unreachable.add(name);
+          return meta;
+        },
+      }));
   const audited = deps.runAudit ?? runAudit;
   const getNpm = deps.npmVersion ?? npmVersion;
   // Audit against the project root: npm workspaces share the root lockfile.
@@ -127,7 +141,7 @@ export async function buildReport(project, { audit, scope }, deps = {}) {
     getNpm({ cwd: rootDir }),
   ]);
   const entries = loaded.filter((e) => e !== null);
-  return { project, rootDir, manifestPaths, entries, auditResult, fingerprint, npm, scope };
+  return { project, rootDir, manifestPaths, entries, auditResult, fingerprint, npm, scope, unreachable: [...unreachable].sort(byText) };
 }
 
 /**
@@ -320,6 +334,7 @@ export async function reportToPlan(report, { notes = [] } = {}) {
     scope: report.scope,
     fingerprint: report.fingerprint,
     audit: !auditResult ? 'skipped' : auditResult.offline ? 'offline' : 'ok',
+    unreachable: report.unreachable,
     packages,
     vulnerabilities: vulns.map(([name, vuln]) => vulnerabilityOf(name, vuln)),
     unusedOverrides: removable
