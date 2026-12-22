@@ -520,7 +520,10 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
         // A held pin this run rewrote is the run's own now: the write wins.
         const rewritten = appliedOverrides.some((o) => (o.parent ?? o.name) === removal.key && o.name === removal.name);
         if (!rewritten && removeHeldPin(manifest.json.overrides, removal)) {
-          removed.push(removal.key === removal.name ? { name: removal.name } : { name: removal.name, parent: removal.key });
+          // A pin under its own key, qualified or not ("foo", "foo@^1"), is a
+          // top-level override: name the key. Anything else sits under a parent.
+          const self = overrideKeyName(removal.key) === removal.name;
+          removed.push(self ? { name: removal.key } : { name: removal.name, parent: removal.key });
         }
         continue;
       }

@@ -379,6 +379,21 @@ describe('resolvePlan', () => {
     });
   });
 
+  describe('a scoped fix, continued', () => {
+    // With two entries for one dependent, the last would silently win.
+    it('refuses a dependent listed twice', async () => {
+      const dir = await projectDir({ dependencies: {} });
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['qs', scopedQs()]] }));
+      const edited = copy(plan);
+      const v = edited.vulnerabilities[0];
+      v.apply = true;
+      const deps = present(v.dependents);
+      deps.push({ ...deps[0] });
+
+      assert.deepEqual(await problemsOf(edited, report), [`qs: dependent ${deps[0].path} is listed twice; keep one entry.`]);
+    });
+  });
+
   // Rule 5: in the root the pin silently overwrites the chosen range, and in a
   // workspace npm rejects the root-level pin with EOVERRIDE.
   describe('an upgrade and a pin on one package', () => {

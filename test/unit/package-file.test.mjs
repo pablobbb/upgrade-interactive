@@ -1209,6 +1209,17 @@ describe('applyUpgrades — removing a held pin', () => {
     assert.deepEqual((await readJson(dir)).overrides, { vite: { picomatch: '4.0.5' } });
   });
 
+  // A qualified key is still the package's own: the removal is top-level, named
+  // by its key, not a child "foo@^1 › foo".
+  it('names a pin removed from a qualified key of its own by that key', async () => {
+    const dir = await project({ 'package.json': pkg({ overrides: { 'qs@^6': '6.10.0', other: '1.0.0' } }) });
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map(), {}, [{ key: 'qs@^6', name: 'qs', pin: '6.10.0' }]);
+
+    assert.deepEqual(res.removed, [{ name: 'qs@^6' }]);
+    assert.deepEqual((await readJson(dir)).overrides, { other: '1.0.0' });
+  });
+
   it('leaves a pin whose value changed since it was listed', async () => {
     const original = pkg({ overrides: { 'minimatch@9.0.9': { 'brace-expansion': '2.1.7' } } });
     const dir = await project({ 'package.json': original });

@@ -273,6 +273,19 @@ export async function resolvePlan(plan, report) {
     // Scoped: one version per pinnable dependent, matched by path, in the
     // picker's own order, so the spec comes out of the picker's code path.
     const planned = Array.isArray(v.dependents) ? v.dependents.filter(isObject) : [];
+    // One entry per dependent: with two, the last would silently win.
+    /** @type {Set<string>} */
+    const seenPaths = new Set();
+    let twice = null;
+    for (const d of planned) {
+      const p = String(d.path);
+      if (seenPaths.has(p)) twice ??= p;
+      seenPaths.add(p);
+    }
+    if (twice !== null) {
+      problems.push(`${name}: dependent ${twice} is listed twice; keep one entry.`);
+      continue;
+    }
     const byPath = new Map(planned.map((d) => [d.path, d]));
     /** @type {number[]} */
     const choices = [];
@@ -404,7 +417,7 @@ export async function resolvePlan(plan, report) {
   const clashes = removals
     .map((r) => (typeof r === 'string' ? { key: r, name: r } : r))
     .filter((r) => pinned.has(`${r.key}\0${r.name}`))
-    .map((r) => (r.key === r.name ? r.key : `${r.key} › ${r.name}`));
+    .map((r) => (overrideKeyName(r.key) === r.name ? r.key : `${r.key} › ${r.name}`));
   for (const slot of [...new Set(clashes)].sort()) {
     warnings.push(`${slot}: this plan both pins and removes it; the pin wins and the override is rewritten.`);
   }

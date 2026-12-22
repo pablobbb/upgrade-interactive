@@ -453,8 +453,9 @@ async function runApply(args, cli) {
     return;
   }
   const { result, project } = outcome;
-  // --apply uses the install setting alone: its audit comes from the plan.
-  const note = formatIgnoredConfigNote(project, toggles, ['install']);
+  // --apply uses the install setting alone: its audit comes from the plan. A dry
+  // run installs nothing, so it uses none.
+  const note = formatIgnoredConfigNote(project, toggles, dryRun ? [] : ['install']);
   if (note) process.stderr.write(note);
 
   if (json) {
