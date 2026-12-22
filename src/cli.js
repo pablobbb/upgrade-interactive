@@ -119,7 +119,8 @@ Scripts and AI agents
   versions[].moves (each copy a global pin governs: alreadySafe; crossesMajor,
   the pin takes or keeps it past the major its dependent declares; lowers),
   narrowerKey (a key to write by hand that spares safe copies), unreachable
-  (packages whose registry lookup failed, missing from packages this run),
+  (packages whose registry lookup failed this run: missing from packages, or
+  fix "none" because no version could be checked),
   packages[].override (a pin an override already holds), untouched[] (copies a
   scoped fix leaves alone, and why), overridesNotInEffect[] (overrides in
   package.json the lockfile doesn't reflect: not unused, and not removable
@@ -137,24 +138,26 @@ Scripts and AI agents
   unneeded.
 
   --apply recomputes the plan and refuses it, writing nothing, when package.json
-  or package-lock.json changed since --json, when a chosen option's value moved,
-  when a choice isn't offered, for an upgrade and a pin on one package, for an
-  upgrade an override in package.json cancels (in effect or not: on a root
-  dependency, any override other than "$name", since npm rejects one that
-  differs from the range), and for a scoped pin under a "parent@version" key
-  when the plan upgrades that parent (a bare parent key is fine). It warns, and
-  goes on, about a pin an upgrade in the plan may make unneeded, and about a pin
-  and a removal on one override (the pin wins).
+  or package-lock.json changed since --json, when the audit can't run and the
+  plan has a fix or a removal, when a chosen option's value moved, when a
+  choice isn't offered, for an upgrade and a pin on one package, for an upgrade
+  an override in package.json cancels (in effect or not: on a root dependency,
+  any override other than "$name", and a key such as "foo@^1" that covers the
+  new range, since npm rejects one that differs from the range), and for a
+  scoped pin under a "parent@version" key when the plan upgrades that parent (a
+  bare parent key is fine). It warns, and goes on, about a pin an upgrade in the
+  plan may make unneeded, and about a pin and a removal on one override (the pin
+  wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
   A pin already in package.json is installed and checked like a written one.
 
   Exit codes for --apply: 0 written (and every pin landed); 1 refused or failed,
-  nothing written; 3 written, but a pin didn't land (install.notLanded, with
+  nothing written; 3 installed, but a pin didn't land (install.notLanded, with
   each pin's route) or matched no installed package (install.unmatched); 4
-  written, but npm install failed or couldn't start (npm's code in
-  install.code, null when it couldn't start). --json exits 0 whatever the plan
-  holds.
+  npm install failed or couldn't start, after writing or for pins already in
+  package.json (npm's code in install.code, null when it couldn't start).
+  --json exits 0 whatever the plan holds.
   Under --json, stdout carries only the JSON document, errors included, and npm's
   output goes to stderr.
 
@@ -466,13 +469,13 @@ async function runApply(args, cli) {
         process.stdout.write(`\n${result.notes.join('\n')}\n`);
       } else {
         if (!wrote) process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
-        const written = wrote ? ' package.json was written;' : '';
+        const written = wrote ? ' package.json was written, so run' : ' Run';
         if (!result.install) {
           process.stdout.write(wrote ? '\nUpdated package.json. Run npm install to apply.\n' : 'Run npm install to apply them.\n');
         } else if (result.install.code === null) {
-          process.stderr.write(`Failed to run npm install.${written} run it manually to finish updating your lockfile.\n`);
+          process.stderr.write(`Failed to run npm install.${written} it manually to finish updating your lockfile.\n`);
         } else if (result.install.code !== 0) {
-          process.stderr.write(`npm install failed with exit code ${result.install.code}.${written} run it again once the error is fixed.\n`);
+          process.stderr.write(`npm install failed with exit code ${result.install.code}.${written} it again once the error is fixed.\n`);
         } else {
           const text = installText(result.install, result.npm, result.install.staleApplied);
           if (text) process.stdout.write(`\n${text}`);

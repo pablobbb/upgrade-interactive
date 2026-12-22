@@ -130,8 +130,9 @@ An unedited plan writes nothing. The editable fields are a package's `choice`
 `remove`, and an unused override's `remove`. The rest is what the picker shows:
 every advisory range, every copy a global pin moves (`moves`), a `narrowerKey`
 to write by hand, and any pin an override already holds (`override`).
-`unreachable` names the packages whose registry lookup failed, which are missing
-from `packages` for that run. `apply`
+`unreachable` names the packages whose registry lookup failed: missing from
+`packages` for that run, or flagged with fix `none` because no version could be
+checked. `apply`
 only writes a pin. A `route` is a fix that needs none: set its `remove` to delete
 the overrides it lists, then run its command after `--apply`. That command is
 `npm update`, which moves every copy within its range, already-safe ones too.
@@ -140,12 +141,13 @@ A scoped fix pins every dependent it lists; only their versions can change. The
 plan removes no override besides unused ones and a route's: edit others by hand.
 
 `--apply` recomputes everything, and writes nothing if the project changed since
-`--json`, a chosen version moved, or a choice isn't one the picker offers. It
-also refuses an upgrade and a pin on one package, an upgrade an override cancels
-(in effect or not), and a scoped pin under a `parent@version` key when the plan
-upgrades that parent. On a root dependency, any override other than `"$name"`
-cancels an upgrade, since npm rejects one that differs from the range
-(`EOVERRIDE`). It warns about a pin an upgrade in the plan may make unneeded, and
+`--json`, a chosen version moved, a choice isn't one the picker offers, or the
+audit can't run for a plan with fixes or removals. It also refuses an upgrade and
+a pin on one package, an upgrade an override cancels (in effect or not), and a
+scoped pin under a `parent@version` key when the plan upgrades that parent. On a
+root dependency, any override other than `"$name"` cancels an upgrade, a key
+such as `foo@^1` too when it covers the new range, since npm rejects one that
+differs from the range (`EOVERRIDE`). It warns about a pin an upgrade in the plan may make unneeded, and
 about a pin and a removal on one override (the pin wins). So apply upgrades
 first, then run `--json` again before choosing fixes. A dry run can't tell
 whether npm will apply a pin; the install shows that.
@@ -154,7 +156,7 @@ A pin you choose that's already in `package.json` is installed and checked like
 a written one: the picker only tells you to run `npm install`.
 
 `--apply` exits 0 when every pin landed, 1 when it refused the plan and wrote
-nothing, 3 when a pin didn't land, and 4 when `package.json` was written but
+nothing, 3 when a pin didn't land or matched no installed package, and 4 when
 `npm install` failed. With `--json` it prints a result document, errors included,
 and npm's output goes to stderr.
 

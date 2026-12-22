@@ -16,11 +16,11 @@ import { scopedOverrideSelection } from '../../src/override-select.js';
 import {
   FIXTURES_DIR, listFixtures, readJson, stageFixture, reportFixture, overridesFromVulns,
 } from '../fixture-helpers.mjs';
-import { instanceFixture, suggestionFixture, vulnFixture } from '../typed-fixtures.mjs';
+import { instanceFixture, resultFixture, suggestionFixture, vulnFixture } from '../typed-fixtures.mjs';
 import { present } from '../narrow.mjs';
 
 /**
- * @import { AuditResult, PackageJson, PlanDocument, RemovableOverride, ReportDeps, ResultDocument, Suggestion, Vuln } from '../../src/types.js'
+ * @import { AuditResult, PackageJson, PlanDocument, RemovableOverride, ReportDeps, ResultInstall, Suggestion, Vuln } from '../../src/types.js'
  */
 
 const fixtureNames = await listFixtures();
@@ -243,6 +243,51 @@ describe('resolvePlan', () => {
     ]);
   });
 
+  // A string "true" would otherwise read as false: nothing removed, exit 0.
+  it("refuses a route's remove that isn't true or false", async () => {
+    const dir = await projectDir({ dependencies: {} });
+    const { report, plan } = await planFor(dir, depsFor({ vulns: [['qs', globalVuln({})]] }));
+    const edited = /** @type {any} */ (copy(plan));
+    edited.vulnerabilities[0].route = { remove: 'true', removeOverrides: [], run: 'npm update qs' };
+
+    assert.deepEqual(await problemsOf(edited, report), ['qs: "route.remove" must be true or false.']);
+  });
+
+  // With two entries for one item, the last would silently win.
+  it('refuses an item listed twice', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' } });
+    const { report, plan } = await planFor(dir, depsFor({ suggestions: { react: columns('^18.2.0', '^18.3.1', null) }, vulns: [['qs', globalVuln({})]] }));
+    const edited = copy(plan);
+    edited.packages.push({ ...edited.packages[0], choice: 'range' });
+    edited.vulnerabilities.push({ ...edited.vulnerabilities[0], apply: true });
+
+    assert.deepEqual(await problemsOf(edited, report), [
+      '. dependencies react: listed twice; keep one entry.',
+      'qs: listed twice; keep one entry.',
+    ]);
+  });
+
+  // Every fix would otherwise read "not flagged any more", and the next --json
+  // would show no vulnerabilities at all.
+  it("refuses fixes and removals when the audit can't run, but not upgrades", async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' } });
+    const suggestions = { react: columns('^18.2.0', '^18.3.1', null) };
+    const { plan } = await planFor(dir, depsFor({ suggestions, vulns: [['qs', globalVuln({})]] }));
+    const { report: offline } = await planFor(dir, {
+      ...depsFor({ suggestions }),
+      runAudit: async () => /** @type {AuditResult} */ ({ offline: true, vulns: new Map() }),
+    });
+    const edited = copy(plan);
+    edited.packages[0].choice = 'range';
+
+    assert.deepEqual(await problemsOf(edited, offline), []);
+
+    edited.vulnerabilities[0].apply = true;
+    assert.deepEqual(await problemsOf(edited, offline), [
+      "The audit couldn't reach npm's advisory service this time, so the plan's fixes and removals can't be checked; try again.",
+    ]);
+  });
+
   // A route's `remove` deletes exactly the pins the route listed when the plan
   // was made, and only while the recomputed route still lists those.
   describe("a route's remove", () => {
@@ -400,6 +445,22 @@ describe('resolvePlan', () => {
         assert.deepEqual(await problemsOf(edited, report), []);
       });
     }
+
+    // npm applies a selector-qualified key to the root's own edge whenever the
+    // range admits the selector (src/override-keys.js).
+    it('is refused on a root dependency when a qualified key covers the new range', async () => {
+      const { report, edited, id } = await upgradeVue('root', '^3.5.40', { 'vue@^3': '^3.5.40' });
+
+      assert.deepEqual(await problemsOf(edited, report), [
+        `${id}: the override "vue@^3" also applies to vue ^3.5.47, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`,
+      ]);
+    });
+
+    it("accepts an upgrade a qualified key's selector doesn't cover", async () => {
+      const { report, edited } = await upgradeVue('root', '^3.5.40', { 'vue@^2': '2.7.16' });
+
+      assert.deepEqual(await problemsOf(edited, report), []);
+    });
 
     it('accepts an upgrade of a root dependency whose override is "$name"', async () => {
       const { report, edited } = await upgradeVue('root', '^3.5.40', { vue: '$vue' });
@@ -615,6 +676,23 @@ describe('applyPlan', () => {
     assert.equal(exitCodeOf(result), 3);
   });
 
+  it('refuses a plan for a project that changed before any network call', async () => {
+    const dir = await projectDir({ dependencies: { react: '^18.2.0' } });
+    const { plan } = await planFor(dir, depsFor());
+    /** @type {ReportDeps} */
+    const offline = {
+      loadSuggestions: async () => assert.fail('no registry lookup'),
+      runAudit: async () => assert.fail('no audit'),
+      npmVersion: async () => assert.fail('no npm'),
+    };
+
+    await assert.rejects(applyPlan({ ...plan, fingerprint: 'sha256:0' }, { cwd: dir }, offline), (err) => {
+      assert.ok(err instanceof PlanError);
+      assert.deepEqual(err.problems, ['The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.']);
+      return true;
+    });
+  });
+
   it('skips the install when the toggle is off, asking with the loaded project', async () => {
     const { work, plan, deps } = await fixture('single-version-global');
     for (const v of plan.vulnerabilities) v.apply = v.fix === 'global';
@@ -633,9 +711,9 @@ describe('applyPlan', () => {
 });
 
 describe('exitCodeOf', () => {
-  /** @param {Partial<NonNullable<Extract<ResultDocument, { ok: true }>['install']>> | null} install */
+  /** @param {Partial<ResultInstall> | null} install */
   const result = (install) =>
-    /** @type {Extract<ResultDocument, { ok: true }>} */ ({
+    resultFixture({
       install: install && { code: 0, notLanded: [], unmatched: [], stale: [], stillVulnerable: [], staleApplied: [], ...install },
     });
 
@@ -645,7 +723,7 @@ describe('exitCodeOf', () => {
   });
 
   it("is 3 when a pin didn't land or matched nothing", () => {
-    assert.equal(exitCodeOf(result({ notLanded: [/** @type {any} */ ({})] })), 3);
+    assert.equal(exitCodeOf(result({ notLanded: [{ name: 'qs', parent: null, pin: '6.14.1', copies: [], inRange: true, route: '' }] })), 3);
     assert.equal(exitCodeOf(result({ unmatched: [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }] })), 3);
   });
 

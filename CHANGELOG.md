@@ -17,11 +17,12 @@
   that parent, and writes nothing when it does. On a root dependency, any
   override other than `"$name"` cancels an upgrade, since npm rejects one that
   differs from the range. A pin already in `package.json` is installed and
-  checked like a written one. It exits 3 when a pin didn't land, and 4 when
-  `npm install` failed after writing. Under `--json` every result and error is
-  a JSON document on stdout, with npm's output on stderr. The plan names the packages
-  whose registry lookup failed (`unreachable`), so a missing package isn't read
-  as "nothing new".
+  checked like a written one. It exits 3 when a pin didn't land or matched
+  nothing, and 4 when `npm install` failed. Under `--json` every result and
+  error is a JSON document on stdout, with npm's output on stderr. The plan names
+  the packages whose registry lookup failed (`unreachable`), so a missing
+  package isn't read as "nothing new", nor a fix that couldn't be checked as
+  "none".
 - **The report after `npm install` names a pin that matches nothing**: one under
   a `parent@version` key when no installed copy of the parent is at that version,
   as happens when the same run upgrades the parent. It used to go unreported.

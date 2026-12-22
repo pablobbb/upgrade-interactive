@@ -529,7 +529,10 @@ export interface PlanDocument {
   scope: PlanScope;
   fingerprint: string;
   audit: 'ok' | 'offline' | 'skipped';
-  /** Packages whose registry lookup failed, so they're missing from `packages`. */
+  /**
+   * Packages whose registry lookup failed: missing from `packages`, or flagged
+   * with fix "none" because no version could be checked.
+   */
   unreachable: string[];
   packages: PlanPackage[];
   vulnerabilities: PlanVulnerability[];
@@ -597,12 +600,18 @@ export interface AuditArgs {
   manifestPaths: readonly string[];
 }
 
+/** The registry lookup the audit makes, for a caller that tracks failures. */
+export interface AuditDeps {
+  fetchPackageMeta?: (name: string) => Promise<PackageMeta | null>;
+}
+
 /** The network and npm calls `buildReport` makes, injectable in tests. */
 export interface ReportDeps {
   loadSuggestions?: (descriptor: Descriptor) => Promise<Suggestion[] | null>;
   /** Used when `loadSuggestions` isn't given. */
   lookupPackage?: (name: string) => Promise<PackageLookup>;
-  runAudit?: (args: AuditArgs) => Promise<AuditResult | null | undefined>;
+  /** Given the lookup that records failures for `unreachable`. */
+  runAudit?: (args: AuditArgs, deps: AuditDeps) => Promise<AuditResult | null | undefined>;
   npmVersion?: (options: { cwd: string }) => Promise<string | null>;
 }
 

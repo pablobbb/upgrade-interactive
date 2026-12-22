@@ -7,6 +7,8 @@
 // picker's list, a dependent's own candidate. Every problem is collected and
 // reported at once, and if there is any, nothing is written.
 
+import path from 'node:path';
+
 import semver from 'semver';
 
 import { loadProject, applyProject } from './package-file.js';
@@ -14,7 +16,8 @@ import { loadInstalledVersions } from './lockfile.js';
 import { checkInstall, staleOverrides, staleOverridesApplied } from './vulnerabilities.js';
 import { runNpm, npmVersion } from './npm.js';
 import { installRouteText, isMonorepoProject } from './summary.js';
-import { buildReport, reportToPlan, PLAN_SCHEMA } from './report.js';
+import { buildReport, reportToPlan, projectFingerprint, PLAN_SCHEMA } from './report.js';
+import { overrideKeyName, risksEoverride } from './override-keys.js';
 import { scopedOverrideSelection, pinnableInstances } from './override-select.js';
 
 /**
@@ -40,6 +43,8 @@ export const RESULT_SCHEMA = 'upgrade-interactive/result@1';
 // is only known once it installs (the 2026-11-04 field report: 5 of 12 pins
 // didn't land).
 export const DRY_RUN_NOTE = 'Dry run: nothing was written. Only the install shows whether npm applies the pins.';
+
+const STALE_PLAN = 'The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.';
 
 /** A plan `--apply` refuses, with every reason. */
 export class PlanError extends Error {
@@ -109,9 +114,7 @@ function slotsWritten(name, spec, directNames) {
 export async function resolvePlan(plan, report) {
   planScope(plan);
   const edited = /** @type {Record<string, any>} */ (plan);
-  if (edited.fingerprint !== report.fingerprint) {
-    throw new PlanError(['The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.']);
-  }
+  if (edited.fingerprint !== report.fingerprint) throw new PlanError([STALE_PLAN]);
   const fresh = await reportToPlan(report);
   /** @type {string[]} */
   const problems = [];
@@ -131,6 +134,41 @@ export async function resolvePlan(plan, report) {
     }
     return value;
   };
+  /**
+   * The same list, quietly: for questions asked before the checks proper.
+   *
+   * @param {string} field
+   * @returns {Record<string, any>[]}
+   */
+  const rows = (field) => (Array.isArray(edited[field]) ? edited[field].filter(isObject) : []);
+  /**
+   * True the second time a key turns up in one list; the plan has one entry per
+   * item, and with two the last would silently win.
+   *
+   * @param {Set<string>} seen
+   * @param {unknown} key
+   */
+  const repeated = (seen, key) => {
+    const k = String(key);
+    if (seen.has(k)) {
+      problems.push(`${k}: listed twice; keep one entry.`);
+      return true;
+    }
+    seen.add(k);
+    return false;
+  };
+
+  // An audit that couldn't run this time has nothing to check a fix or a removal
+  // against: every one would read "not flagged any more", and the next --json
+  // would show no vulnerabilities at all, which looks like "fixed".
+  const usesAudit =
+    rows('vulnerabilities').some((v) => v.apply === true || (isObject(v.route) && v.route.remove === true)) ||
+    rows('unusedOverrides').some((o) => o.remove === true);
+  if (usesAudit && report.auditResult?.offline) {
+    throw new PlanError([
+      "The audit couldn't reach npm's advisory service this time, so the plan's fixes and removals can't be checked; try again.",
+    ]);
+  }
 
   // ---- Upgrades
   const freshPackages = new Map(fresh.packages.map((p) => [p.id, p]));
@@ -138,8 +176,11 @@ export async function resolvePlan(plan, report) {
   const selections = new Map();
   /** @type {Map<string, { id: string, range: string }[]>} upgraded package name → its rows */
   const upgraded = new Map();
+  /** @type {Set<string>} */
+  const seenPackages = new Set();
   for (const p of list('packages')) {
     const { id, choice } = p;
+    if (repeated(seenPackages, id)) continue;
     if (choice === undefined || choice === 'current') continue;
     if (choice !== 'range' && choice !== 'latest') {
       problems.push(`${id}: "choice" must be "current", "range" or "latest", not ${JSON.stringify(choice)}.`);
@@ -178,9 +219,15 @@ export async function resolvePlan(plan, report) {
   const overrides = {};
   /** @type {(string | HeldPinRemoval)[]} */
   const removals = [];
+  /** @type {Set<string>} */
+  const seenVulns = new Set();
   for (const v of list('vulnerabilities')) {
     const { name } = v;
+    if (repeated(seenVulns, name)) continue;
     if (v.apply !== undefined && typeof v.apply !== 'boolean') problems.push(`${name}: "apply" must be true or false.`);
+    if (isObject(v.route) && v.route.remove !== undefined && typeof v.route.remove !== 'boolean') {
+      problems.push(`${name}: "route.remove" must be true or false.`);
+    }
     const routeRemove = isObject(v.route) && v.route.remove === true;
     if (v.apply !== true && !routeRemove) continue;
     const now = freshVulns.get(name);
@@ -266,7 +313,10 @@ export async function resolvePlan(plan, report) {
 
   // ---- Unused overrides
   const freshUnused = new Set(fresh.unusedOverrides.map((o) => o.name));
+  /** @type {Set<string>} */
+  const seenUnused = new Set();
   for (const o of list('unusedOverrides')) {
+    if (repeated(seenUnused, o.name)) continue;
     if (o.remove === undefined || o.remove === false) continue;
     if (o.remove !== true) {
       problems.push(`${o.name}: "remove" must be true or false.`);
@@ -282,23 +332,39 @@ export async function resolvePlan(plan, report) {
   // otherwise (measured on npm 11.13.0: "^2.1.0" beside "2.1.3" and "^2.1.3"
   // beside "^2.1.0" both fail), so any upgrade there conflicts unless the value is
   // a "$name" reference. Elsewhere the value must fall inside the new range.
+  // A key qualified by a selector ("foo@^1") reaches a root dependency's own edge
+  // too, whenever the new range admits the selector, and the same rule applies
+  // there (`risksEoverride`, src/override-keys.js).
   // Removing the override's top-level slot in the same plan clears it; removing
   // a child pin under the same key doesn't, since the "." slot stays.
   const removedTopLevel = new Set(
-    removals.flatMap((r) => (typeof r === 'string' ? [r] : r.key === r.name ? [r.key] : []))
+    removals.flatMap((r) => (typeof r === 'string' ? [r] : overrideKeyName(r.key) === r.name ? [r.key] : []))
   );
-  for (const [name, rows] of upgraded) {
-    if (removedTopLevel.has(name)) continue;
-    for (const { id, range } of rows) {
+  const rootOverrides = report.project.root.json.overrides;
+  for (const [name, upgrades] of upgraded) {
+    for (const { id, range } of upgrades) {
       const now = freshPackages.get(id);
-      const pin = now?.override;
-      if (!now || !pin || pin.startsWith('$')) continue;
-      if (now.workspace === null) {
-        problems.push(
-          `${id}: overrides pins ${name} ${pin}, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$${name}".`
-        );
-      } else if (semver.validRange(pin) && !semver.subset(pin, range)) {
-        problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
+      if (!now) continue;
+      const pin = now.override;
+      if (pin && !pin.startsWith('$') && !removedTopLevel.has(name)) {
+        if (now.workspace === null) {
+          problems.push(
+            `${id}: overrides pins ${name} ${pin}, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$${name}".`
+          );
+        } else if (semver.validRange(pin) && !semver.subset(pin, range)) {
+          problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
+        }
+      }
+      if (now.workspace !== null || !isObject(rootOverrides)) continue;
+      for (const [key, bucket] of Object.entries(rootOverrides)) {
+        if (key === name || overrideKeyName(key) !== name || removedTopLevel.has(key)) continue;
+        const held = typeof bucket === 'string' ? bucket : isObject(bucket) ? bucket['.'] : undefined;
+        if (typeof held === 'string' && held.startsWith('$')) continue;
+        if (risksEoverride(key, bucket, range)) {
+          problems.push(
+            `${id}: the override "${key}" also applies to ${name} ${range}, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`
+          );
+        }
       }
     }
   }
@@ -377,6 +443,10 @@ export async function applyPlan(plan, options, deps = {}) {
   const scope = planScope(plan);
   const load = options.loadProject ?? loadProject;
   const project = await load(cwd, { workspaces: scope.workspaces, filter: scope.filter });
+  // A plan for a project that changed since is refused before any network call:
+  // the fingerprint needs only the manifests and the lockfile.
+  const fingerprint = await projectFingerprint(project, path.dirname(project.root.filePath));
+  if (/** @type {Record<string, unknown>} */ (plan).fingerprint !== fingerprint) throw new PlanError([STALE_PLAN]);
   const report = await buildReport(project, { audit: scope.audit, scope }, deps);
   const { selections, overrides, removals, warnings } = await resolvePlan(plan, report);
   const install = typeof options.install === 'function' ? options.install(project) : options.install ?? true;

@@ -28,7 +28,7 @@ import {
 
 /**
  * @import {
- *   AuditArgs, AuditResult, Descriptor, Entry, Overrides, PlanAdvisory, PlanDependent, PlanDocument, PlanPackage,
+ *   AuditArgs, AuditDeps, AuditResult, Descriptor, Entry, Overrides, PlanAdvisory, PlanDependent, PlanDocument, PlanPackage,
  *   PlanScope, PlanVulnerability, Project, Report, ReportDeps, Suggestion, Vuln,
  * } from './types.js'
  */
@@ -49,11 +49,12 @@ function readToolVersion() {
  * npm's advisory database.
  *
  * @param {AuditArgs} args
+ * @param {AuditDeps} [deps]  the registry lookup, for a caller that tracks failures
  * @returns {Promise<AuditResult>}
  */
-export async function runAudit({ cwd, descriptors, overrides, manifestPaths }) {
+export async function runAudit({ cwd, descriptors, overrides, manifestPaths }, deps = {}) {
   const installed = await loadInstalledVersions(cwd);
-  return computeVulnerabilities({ descriptors, installed, overrides, manifestPaths });
+  return computeVulnerabilities({ descriptors, installed, overrides, manifestPaths }, deps);
 }
 
 /**
@@ -94,21 +95,21 @@ export async function projectFingerprint(project, rootDir) {
  * @returns {Promise<Report>}
  */
 export async function buildReport(project, { audit, scope }, deps = {}) {
-  // Packages whose registry lookup failed: missing from the plan this run, which
-  // must say so, as "audit" does for the audit. A 404 isn't a failure.
+  // Packages whose registry lookup failed, which the plan must name, as "audit"
+  // does for the audit: an upgrade missing from the list this run, or a flagged
+  // package whose safe versions couldn't be checked, which would otherwise read
+  // as fix "none". The suggestions and the audit share the one lookup. A 404
+  // isn't a failure.
   /** @type {Set<string>} */
   const unreachable = new Set();
   const lookup = deps.lookupPackage ?? lookupPackage;
-  const loadSuggestions =
-    deps.loadSuggestions ??
-    ((/** @type {Descriptor} */ d) =>
-      fetchSuggestions(d, {
-        fetchPackageMeta: async (name) => {
-          const { meta, failed } = await lookup(name);
-          if (failed) unreachable.add(name);
-          return meta;
-        },
-      }));
+  /** @param {string} name */
+  const fetchPackageMeta = async (name) => {
+    const { meta, failed } = await lookup(name);
+    if (failed) unreachable.add(name);
+    return meta;
+  };
+  const loadSuggestions = deps.loadSuggestions ?? ((/** @type {Descriptor} */ d) => fetchSuggestions(d, { fetchPackageMeta }));
   const audited = deps.runAudit ?? runAudit;
   const getNpm = deps.npmVersion ?? npmVersion;
   // Audit against the project root: npm workspaces share the root lockfile.
@@ -130,7 +131,9 @@ export async function buildReport(project, { audit, scope }, deps = {}) {
   );
   const auditing = audit
     ? Promise.resolve()
-        .then(() => audited({ cwd: rootDir, descriptors: project.descriptors, overrides: project.root.json.overrides || {}, manifestPaths }))
+        .then(() =>
+          audited({ cwd: rootDir, descriptors: project.descriptors, overrides: project.root.json.overrides || {}, manifestPaths }, { fetchPackageMeta })
+        )
         .then((res) => res || { offline: false, vulns: new Map() })
         .catch(() => ({ offline: true, vulns: new Map() }))
     : Promise.resolve(null);
@@ -336,7 +339,14 @@ export async function reportToPlan(report, { notes = [] } = {}) {
     audit: !auditResult ? 'skipped' : auditResult.offline ? 'offline' : 'ok',
     unreachable: report.unreachable,
     packages,
-    vulnerabilities: vulns.map(([name, vuln]) => vulnerabilityOf(name, vuln)),
+    vulnerabilities: vulns.map(([name, vuln]) => {
+      const v = vulnerabilityOf(name, vuln);
+      // No safe version because the lookup failed, not because there is none.
+      if (v.fix === 'none' && report.unreachable.includes(name)) {
+        v.reason = 'the registry lookup failed, so no version could be checked; try again';
+      }
+      return v;
+    }),
     unusedOverrides: removable
       .map(([name, info]) => ({ name, remove: false, pin: info.pin, reason: info.reason }))
       .sort((a, b) => byText(a.name, b.name)),

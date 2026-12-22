@@ -133,6 +133,28 @@ describe('reportToPlan', () => {
     assert.deepEqual(plan.packages.map((p) => p.name), ['left-pad']);
   });
 
+  // The audit's lookups go through the same tracking: a failure there would
+  // otherwise read as fix "none", and the README's gates would pass.
+  it("names a flagged package whose lookup failed, and says why its fix is none", async () => {
+    const dir = await standalone({ dependencies: {} });
+    const scope = { workspaces: true, filter: [], audit: true };
+    const project = await loadProject(dir, scope);
+    const report = await buildReport(project, { audit: true, scope }, {
+      lookupPackage: async () => ({ meta: null, failed: true }),
+      runAudit: async (_args, { fetchPackageMeta }) => {
+        assert.equal(await present(fetchPackageMeta)('qs'), null);
+        return { offline: false, vulns: new Map([['qs', globalVuln({ safeVersions: [], firstPatched: null })]]) };
+      },
+      npmVersion: async () => '11.13.0',
+    });
+
+    const plan = await reportToPlan(report);
+
+    assert.deepEqual(plan.unreachable, ['qs']);
+    assert.equal(plan.vulnerabilities[0].fix, 'none');
+    assert.equal(plan.vulnerabilities[0].reason, 'the registry lookup failed, so no version could be checked; try again');
+  });
+
   it("lists each package's options, and the pin a top-level override holds for it", async () => {
     const dir = await standalone({ dependencies: { react: '^18.2.0', vue: '3.5.0' }, overrides: { vue: { '.': '3.5.0' } } });
 

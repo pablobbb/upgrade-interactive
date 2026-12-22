@@ -8,8 +8,9 @@
 
 /**
  * @import {
- *   DeepPartial, Descriptor, Entry, InstalledTree, PinInstance, Suggestion, Vuln,
+ *   DeepPartial, Descriptor, Entry, InstalledTree, PinInstance, ResultDocument, Suggestion, Vuln,
  * } from '../src/types.js'
+ * @typedef {Extract<ResultDocument, { ok: true }>} AppliedResult
  */
 
 /**
@@ -47,3 +48,9 @@ export const suggestionFixture = (suggestion) => /** @type {Suggestion} */ (sugg
  * @returns {InstalledTree}
  */
 export const treeFixture = (tree) => /** @type {InstalledTree} */ (tree);
+
+/**
+ * @param {DeepPartial<AppliedResult>} result
+ * @returns {AppliedResult}
+ */
+export const resultFixture = (result) => /** @type {AppliedResult} */ (result);
