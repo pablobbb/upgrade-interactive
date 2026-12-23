@@ -13,6 +13,11 @@ import {
   formatSummary,
   formatIgnoredConfigNote,
   ignoredConfigText,
+  headlessConfigKeys,
+  formatUnreachableNote,
+  formatInstallFailure,
+  stdinPlanHint,
+  STDIN_PLAN_HINT,
   formatInstallCheck,
   formatStaleApplied,
   installRouteText,
@@ -125,6 +130,61 @@ describe('formatSummary — monorepo output', () => {
       'root\n  dependencies\n    chalk  ^4.0.0 → ^5.0.0\n' +
         'packages/api\n  dependencies\n    lodash  ^4.17.0 → ^4.17.21\n'
     );
+  });
+});
+
+// Agent mode's CLI text: what --json and --apply print around the documents.
+
+describe('headlessConfigKeys', () => {
+  // A note naming a setting the run doesn't use would claim something was lost.
+  it('names the audit setting for --json, the install setting for --apply, and none on a dry run', () => {
+    assert.deepEqual(headlessConfigKeys('report'), ['audit']);
+    assert.deepEqual(headlessConfigKeys('apply'), ['install']);
+    assert.deepEqual(headlessConfigKeys('apply', true), []);
+  });
+});
+
+describe('formatUnreachableNote', () => {
+  it('says nothing when every lookup worked', () => {
+    assert.equal(formatUnreachableNote([]), '');
+  });
+
+  // A flagged package whose lookup failed is in the plan, with fix "none", so
+  // the note can't call every one missing.
+  it('names each package and both ways it shows in the plan', () => {
+    assert.equal(
+      formatUnreachableNote(['is-odd', 'qs']),
+      'ⓘ the registry lookup failed for is-odd, qs: missing from packages, or fix "none" because no version could be checked (unreachable); try again\n'
+    );
+  });
+});
+
+describe('formatInstallFailure', () => {
+  it("gives npm's code, and says package.json was written when it was", () => {
+    assert.equal(
+      formatInstallFailure(1, true),
+      'npm install failed with exit code 1. package.json was written, so run it again once the error is fixed.\n'
+    );
+    assert.equal(
+      formatInstallFailure(null, true),
+      'Failed to run npm install. package.json was written, so run it manually to finish updating your lockfile.\n'
+    );
+  });
+
+  // A plan whose pins were all already present installs without writing.
+  it("doesn't claim a write when the install ran for pins already present", () => {
+    assert.equal(formatInstallFailure(1, false), 'npm install failed with exit code 1. Run it again once the error is fixed.\n');
+    assert.equal(formatInstallFailure(null, false), 'Failed to run npm install. Run it manually to finish updating your lockfile.\n');
+  });
+});
+
+describe('stdinPlanHint', () => {
+  // Reading a terminal would otherwise wait silently for the end of input.
+  it('tells a terminal how to end the plan, and stays quiet for a pipe or a file', () => {
+    assert.equal(stdinPlanHint('-', true), `${STDIN_PLAN_HINT}\n`);
+    assert.equal(stdinPlanHint('-', false), '');
+    assert.equal(stdinPlanHint('-', undefined), '');
+    assert.equal(stdinPlanHint('plan.json', true), '');
   });
 });
 

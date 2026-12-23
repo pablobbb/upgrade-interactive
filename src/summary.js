@@ -134,6 +134,62 @@ export function ignoredConfigText(project, resolved = {}, keys = Object.keys(TOG
 }
 
 /**
+ * The settings agent mode's ignored-config note may name. `--json` uses only the
+ * audit setting: it renders and installs nothing. `--apply` uses only the
+ * install setting, since its audit comes from the plan, and a dry run none, since
+ * it installs nothing.
+ *
+ * @param {'report' | 'apply'} command
+ * @param {boolean} [dryRun]
+ * @returns {string[]}
+ */
+export function headlessConfigKeys(command, dryRun = false) {
+  if (command === 'report') return ['audit'];
+  return dryRun ? [] : ['install'];
+}
+
+/**
+ * The stderr note `--json` prints for packages whose registry lookup failed, or
+ * '' when every lookup worked. They're in the plan's `unreachable`: missing from
+ * `packages`, or flagged with fix "none" because no version could be checked.
+ *
+ * @param {readonly string[]} names
+ */
+export function formatUnreachableNote(names) {
+  if (names.length === 0) return '';
+  return `${INFO} the registry lookup failed for ${names.join(', ')}: missing from packages, or fix "none" because no version could be checked (unreachable); try again\n`;
+}
+
+/**
+ * What `--apply` prints when `npm install` failed (npm's `code`) or couldn't
+ * start (null). Whether package.json was written depends on the plan: one whose
+ * pins were all already present installs without writing.
+ *
+ * @param {number | null} code
+ * @param {boolean} wrote
+ */
+export function formatInstallFailure(code, wrote) {
+  const then = wrote ? ' package.json was written, so run' : ' Run';
+  return code === null
+    ? `Failed to run npm install.${then} it manually to finish updating your lockfile.\n`
+    : `npm install failed with exit code ${code}.${then} it again once the error is fixed.\n`;
+}
+
+export const STDIN_PLAN_HINT = 'Reading the plan from stdin: paste it, then press Ctrl+D (Ctrl+Z then Enter on Windows).';
+
+/**
+ * The line `--apply -` prints to stderr when stdin is a terminal, where reading
+ * it would otherwise wait silently for the end of input; '' when the plan is a
+ * file or piped in.
+ *
+ * @param {string | null} file
+ * @param {boolean | undefined} isTTY
+ */
+export function stdinPlanHint(file, isTTY) {
+  return file === '-' && isTTY ? `${STDIN_PLAN_HINT}\n` : '';
+}
+
+/**
  * The post-submit summary, as a string. Upgrades group by workspace (root first,
  * in the order applyProject wrote them), then by field. A standalone project has
  * a single (root) group and `isMonorepo` false, so it renders exactly the

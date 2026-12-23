@@ -9,9 +9,10 @@
   `nui --json` now prints a plan: every upgrade, vulnerability and fix the picker
   offers, with what the picker shows about each (every advisory range, every copy
   a global pin moves, the route that needs no pin), and one editable field per
-  item. `nui --apply <file>` recomputes the plan, accepts only choices the picker
-  would offer, writes them with the same writer, runs `npm install`, and reads
-  the lockfile back. It refuses a plan made against a different `package.json` or
+  item. `nui --apply <file>` (or `-` for stdin, which in a terminal says how to
+  end the plan) recomputes the plan, accepts only choices the picker would
+  offer, writes them with the same writer, runs `npm install`, and reads the
+  lockfile back. It refuses a plan made against a different `package.json` or
   lockfile, an upgrade and a pin on one package, an upgrade an existing override
   cancels, and a scoped pin under a `parent@version` key when the plan upgrades
   that parent, and writes nothing when it does. On a root dependency, any

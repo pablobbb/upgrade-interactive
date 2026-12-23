@@ -124,7 +124,8 @@ nui --apply plan.json --dry-run    # check the edits: nothing written or install
 nui --apply plan.json              # write, npm install, read the lockfile back
 ```
 
-`--apply -` reads the plan from stdin. The plan records the run's scope, so
+`--apply -` reads the plan from stdin; in a terminal it says how to end it
+(Ctrl+D, or Ctrl+Z then Enter on Windows). The plan records the run's scope, so
 `--apply` takes `-w`, `--no-workspaces` and `--audit` from it and refuses them on
 the command line.
 

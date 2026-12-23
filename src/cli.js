@@ -14,7 +14,8 @@ import { buildReport, reportToPlan, stringifyPlan } from './report.js';
 import { applyPlan, inspectInstall, exitCodeOf, PlanError, RESULT_SCHEMA } from './plan.js';
 import { INFO } from './icons.js';
 import {
-  formatSummary, formatIgnoredConfigNote, ignoredConfigText, formatInstallCheck, formatStaleApplied, isMonorepoProject, manifestPathsOf,
+  formatSummary, formatIgnoredConfigNote, ignoredConfigText, headlessConfigKeys, formatUnreachableNote,
+  formatInstallFailure, stdinPlanHint, formatInstallCheck, formatStaleApplied, isMonorepoProject, manifestPathsOf,
 } from './summary.js';
 
 /**
@@ -58,7 +59,8 @@ Options
   --no-workspaces          Only the root package.json (ignore any "workspaces" field)
   --json          Print the plan as JSON and write nothing (no terminal needed);
                   with --apply, print the result as JSON
-  --apply <file>  Apply an edited plan; - reads it from stdin (no terminal needed)
+  --apply <file>  Apply an edited plan; - reads it from stdin (no terminal needed;
+                  in one, end it with Ctrl+D, or Ctrl+Z then Enter on Windows)
   --dry-run       With --apply: check everything, write nothing, install nothing
   -h, --help      Show this help message
   -v, --version   Show the version number
@@ -390,18 +392,14 @@ async function runReport(args) {
     return;
   }
   const toggles = resolveToggles({ args, env: process.env, config: project.root.json['upgrade-interactive'] });
-  // --json uses the audit setting alone: it renders and installs nothing.
-  const ignored = ignoredConfigText(project, toggles, ['audit']);
+  const ignored = ignoredConfigText(project, toggles, headlessConfigKeys('report'));
   if (ignored) process.stderr.write(`${INFO} ${ignored}\n`);
   let text;
   try {
     const report = await buildReport(project, { audit: toggles.audit, scope: { workspaces, filter, audit: toggles.audit } });
     const notes = ignored ? [ignored] : [];
-    if (report.unreachable.length > 0) {
-      process.stderr.write(
-        `${INFO} the registry lookup failed for ${report.unreachable.join(', ')}: missing from packages, or fix "none" because no version could be checked (unreachable); try again\n`
-      );
-    }
+    const unreachable = formatUnreachableNote(report.unreachable);
+    if (unreachable) process.stderr.write(unreachable);
     text = stringifyPlan(await reportToPlan(report, { notes }));
   } catch (err) {
     fail(/** @type {Error} */ (err).message, true);
@@ -421,11 +419,9 @@ async function runReport(args) {
 async function runApply(args, cli) {
   const { json, dryRun } = cli;
   const file = /** @type {string} */ (cli.applyFile);
-  // With nothing piped in, reading stdin would wait silently for Ctrl-D.
-  if (file === '-' && process.stdin.isTTY) {
-    fail('--apply - reads the plan from stdin; pipe one in, or name the file.', json);
-    return;
-  }
+  // On stderr, so stdout stays the JSON document under --json.
+  const hint = stdinPlanHint(file, process.stdin.isTTY);
+  if (hint) process.stderr.write(hint);
   let raw;
   try {
     raw = file === '-' ? await readStdin() : await readFile(path.resolve(file), 'utf8');
@@ -460,9 +456,7 @@ async function runApply(args, cli) {
     return;
   }
   const { result, project } = outcome;
-  // --apply uses the install setting alone: its audit comes from the plan. A dry
-  // run installs nothing, so it uses none.
-  const note = formatIgnoredConfigNote(project, toggles, dryRun ? [] : ['install']);
+  const note = formatIgnoredConfigNote(project, toggles, headlessConfigKeys('apply', dryRun));
   if (note) process.stderr.write(note);
 
   if (json) {
@@ -478,13 +472,10 @@ async function runApply(args, cli) {
         process.stdout.write(`\n${result.notes.join('\n')}\n`);
       } else {
         if (!wrote) process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
-        const written = wrote ? ' package.json was written, so run' : ' Run';
         if (!result.install) {
           process.stdout.write(wrote ? '\nUpdated package.json. Run npm install to apply.\n' : 'Run npm install to apply them.\n');
-        } else if (result.install.code === null) {
-          process.stderr.write(`Failed to run npm install.${written} it manually to finish updating your lockfile.\n`);
         } else if (result.install.code !== 0) {
-          process.stderr.write(`npm install failed with exit code ${result.install.code}.${written} it again once the error is fixed.\n`);
+          process.stderr.write(formatInstallFailure(result.install.code, wrote));
         } else {
           const text = installText(result.install, result.npm, result.install.staleApplied);
           if (text) process.stdout.write(`\n${text}`);
