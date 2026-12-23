@@ -6,24 +6,26 @@
 
 - **Agent mode: `--json`, `--apply` and `--dry-run`.** The tool needed a
   terminal for every run, so a script or an AI agent couldn't use it at all.
-  `nui --json` now prints a plan: every upgrade, vulnerability and fix the picker
-  offers, with what the picker shows about each (every advisory range, every copy
-  a global pin moves, the route that needs no pin), and one editable field per
-  item. `nui --apply <file>` (or `-` for stdin, which in a terminal says how to
-  end the plan) recomputes the plan, accepts only choices the picker would
-  offer, writes them with the same writer, runs `npm install`, and reads the
-  lockfile back. It refuses a plan made against a different `package.json` or
-  lockfile, an upgrade and a pin on one package, an upgrade an existing override
-  cancels, and a scoped pin under a `parent@version` key when the plan upgrades
-  that parent, and writes nothing when it does. On a root dependency, any
-  override other than `"$name"` cancels an upgrade, and a pin, which bumps the
-  range, since npm rejects one that differs from the range. A pin already in `package.json` is installed and
-  checked like a written one. It exits 3 when a pin didn't land or matched
-  nothing, and 4 when `npm install` failed. Under `--json` every result and
-  error is a JSON document on stdout, with npm's output on stderr. The plan names
-  the packages whose registry lookup failed (`unreachable`), so a missing
-  package isn't read as "nothing new", nor a fix that couldn't be checked as
-  "none".
+  `nui --json` now prints a plan: every upgrade, vulnerability and fix the
+  picker offers, with what the picker shows about each (every advisory range,
+  every copy a global pin moves, the route that needs no pin), and one editable
+  field per item. `nui --apply <file>` (or `-` for stdin, which in a terminal
+  says how to end the plan) recomputes the plan, accepts only choices the picker
+  would offer, writes them with the same writer, runs `npm install`, and reads
+  the lockfile back. It refuses a plan made against a different `package.json`
+  or lockfile, an upgrade and a pin on one package, an upgrade an existing
+  override cancels, and a scoped pin under a `parent@version` key when the plan
+  upgrades that parent or pins it off that version, and writes nothing when it
+  does. On a root dependency, any override other than `"$name"` cancels an
+  upgrade, and a pin, which bumps the range, since npm rejects one that differs
+  from the range. A pin already in `package.json` is installed and checked like
+  a written one. It exits 3 when a pin didn't land or matched nothing, and 4
+  when `npm install` failed. Under `--json` every result and error is a JSON
+  document on stdout, with npm's output on stderr. The plan names the packages
+  whose registry lookup failed (`unreachable`), so a missing package isn't read
+  as "nothing new", nor a fix that couldn't be checked as "none". A plan with a
+  byte-order mark, or in UTF-16 as Windows PowerShell 5.1 writes it, is read as
+  well.
 - **The report after `npm install` names a pin that matches nothing**: one under
   a `parent@version` key when no installed copy of the parent is at that version,
   as happens when the same run upgrades the parent. It used to go unreported.
@@ -57,9 +59,10 @@
 
 ### Changed
 
-- **An unknown option, a stray argument, or `-w` without a value is now an
-  error.** They used to be ignored, so a typo such as `--dryrun` could have
-  written for real. `-h` still shows the help whatever else is on the line.
+- **An unknown option, a stray argument, `-w` without a value, or `--dry-run`
+  without `--apply` is now an error.** They used to be ignored, so a typo such
+  as `--dryrun` could have written for real. `-h` still shows the help whatever
+  else is on the line.
 - **With no terminal, the error names `--json` and `--apply`.**
 - The README says what Range offers for an exact version: the newest in its
   major, as yarn does. It used to say "the newest version your range allows".

@@ -83,8 +83,9 @@ the config block in `package.json`:
 Also `-w, --workspace <name>` and `--no-workspaces` (see
 [Workspaces](#workspaces)), `--json`, `--apply <file>` and `--dry-run` (see
 [Scripts and AI agents](#scripts-and-ai-agents)), `-h, --help` and
-`-v, --version`. An unknown option is an error, and so is `--apply` given twice,
-so a typo can't change what a run writes.
+`-v, --version`. An unknown option is an error, and so are an argument that isn't
+an option, `-w` without a value, `--dry-run` without `--apply` and `--apply`
+given twice, so a typo can't change what a run writes.
 
 The vulnerability check needs network access; offline, the tool says so and
 upgrades still work.
@@ -125,9 +126,10 @@ nui --apply plan.json              # write, npm install, read the lockfile back
 ```
 
 `--apply -` reads the plan from stdin; in a terminal it says how to end it
-(Ctrl+D, or Ctrl+Z then Enter on Windows). The plan records the run's scope, so
-`--apply` takes `-w`, `--no-workspaces` and `--audit` from it and refuses them on
-the command line.
+(Ctrl+D, or Ctrl+Z then Enter on Windows). A plan with a byte-order mark, or in
+UTF-16 as Windows PowerShell 5.1's `>` writes it, is read as well. The plan
+records the run's scope, so `--apply` takes `-w`, `--no-workspaces` and
+`--audit` from it and refuses them on the command line.
 
 An unedited plan writes nothing. The editable fields are a package's `choice`
 (`current`, `range` or `latest`), a vulnerability's `apply` with its `version`
@@ -147,25 +149,28 @@ plan removes no override besides unused ones and a route's: edit others by hand.
 
 `--apply` recomputes everything, and writes nothing if the project changed since
 `--json`, a chosen version moved, a choice isn't one the picker offers, or the
-audit can't run for a plan with fixes or removals. It also refuses an upgrade and
-a pin on one package, an upgrade an override cancels (in effect or not), and a
-scoped pin under a `parent@version` key when the plan upgrades that parent. On a
-root dependency, any override other than `"$name"` cancels an upgrade, and a pin
-too, which bumps the range; so does a key such as `foo@^1` that covers the new
-range, since npm rejects one that differs from the range (`EOVERRIDE`). It warns
-about a pin an upgrade in the plan may make unneeded, and about a pin and a
-removal on one override (the pin wins). So apply upgrades first, then run
-`--json` again before choosing fixes. A dry run can't tell whether npm will
-apply a pin; the install shows that.
+audit can't run for a plan with fixes or removals. It also refuses an upgrade
+and a pin on one package, an upgrade an override cancels (in effect or not), and
+a scoped pin under a `parent@version` key when the plan upgrades that parent, or
+pins it off that version. On a root dependency, any override other than
+`"$name"` cancels an upgrade, and a pin too, which bumps the range; so does a
+key such as `foo@^1` that covers the new range, since npm rejects one that
+differs from the range (`EOVERRIDE`). It warns about a pin an upgrade or another
+pin in the plan may make unneeded, and about a pin and a removal on one override
+(the pin wins). So apply upgrades first, then run `--json` again before choosing
+fixes. A dry run can't tell whether npm will apply a pin; the install shows
+that.
 
 A pin you choose that's already in `package.json` is installed and checked like
 a written one: the picker only tells you to run `npm install`.
 
-`--apply` exits 0 when every pin landed, 1 when it refused the plan and wrote
-nothing, 3 when a pin didn't land or matched no installed package, and 4 when
-`npm install` failed. With `--json` it prints a result document, errors included,
-and npm's output goes to stderr. `--json` alone exits 0 whatever the plan holds:
-gate on the plan's contents, as below.
+`--apply` exits 0 when every pin landed, or when the install is off
+(`--no-install`, `NUI_INSTALL` or the config block; `install` is null, so
+nothing was checked), 1 when it refused the plan and wrote nothing, 3 when a pin
+didn't land or matched no installed package, and 4 when `npm install` failed.
+With `--json` it prints a result document, errors included, and npm's output
+goes to stderr. `--json` alone exits 0 whatever the plan holds: gate on the
+plan's contents, as below.
 
 Recipes, each on `plan.json`:
 

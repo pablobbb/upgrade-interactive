@@ -22,7 +22,7 @@ import { scopedOverrideSelection, pinnableInstances } from './override-select.js
 
 /**
  * @import {
- *   HeldPinRemoval, InstallCheck, LockPackages, OverrideSpec, Overrides, PlanDocument, PlanScope,
+ *   HeldPinRemoval, InstallCheck, LockPackages, OverrideSpec, Overrides, PinInstance, PlanDocument, PlanScope,
  *   Project, Report, ReportDeps, ResultDocument, ResultInstall, StaleOverrideApplied, Vuln, WrittenOverride,
  * } from './types.js'
  */
@@ -61,6 +61,22 @@ export class PlanError extends Error {
  * @returns {value is Record<string, any>}
  */
 const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * A plan file's text. Windows tools often add a byte-order mark: Windows
+ * PowerShell 5.1's `nui --json > plan.json` writes UTF-16LE with one, and some
+ * editors save UTF-8 with one. Either would fail JSON.parse, so the mark is
+ * dropped and UTF-16 decoded; anything else is read as UTF-8.
+ *
+ * @param {Buffer} bytes
+ * @returns {string}
+ */
+export function decodePlanText(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le');
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2)).swap16().toString('utf16le');
+  const text = bytes.toString('utf8');
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
 
 /**
  * The scope a plan was made with, or a PlanError when the document isn't a plan.
@@ -326,6 +342,47 @@ export async function resolvePlan(plan, report) {
     overrides[name] = spec;
   }
 
+  // A pin can move a parent too: a scoped fix of that parent, or a global pin
+  // on it. A child pin keyed to a version the parent's pin moves matches
+  // nothing then, as after an upgrade.
+  /**
+   * The installed versions of `parent` its own pin in this plan moves.
+   *
+   * @param {string} parent
+   * @returns {Set<string>}
+   */
+  const pinMoves = (parent) => {
+    const spec = overrides[parent];
+    const vuln = vulns.get(parent);
+    if (spec === undefined || !vuln) return new Set();
+    /** @type {(string | null)[]} */
+    let moved;
+    if (typeof spec === 'string') {
+      // On a root dependency the pin is a bump of the root's range, which
+      // moves only the root's own copy.
+      /** @type {PinInstance[]} */
+      const instances = vuln.instances || [];
+      const copies = instances.filter((i) => !directNames.has(parent) || i.parentName == null);
+      moved = copies.filter((i) => i.installedVersion !== spec).map((i) => i.installedVersion);
+    } else {
+      // scopedOverrideSelection builds one pin per pinnable copy, in order.
+      const copies = pinnableInstances(vuln);
+      moved = spec.scoped.map((p, k) => (copies[k] && copies[k].installedVersion !== p.version ? copies[k].installedVersion : null));
+    }
+    return new Set(moved.filter((v) => v != null));
+  };
+  for (const [name, spec] of Object.entries(overrides)) {
+    if (typeof spec === 'string') continue;
+    const moved = spec.scoped.find(
+      (p) => p.parentSelector && p.parentName != null && p.parentVersion != null && pinMoves(p.parentName).has(p.parentVersion)
+    );
+    if (moved) {
+      problems.push(
+        `${name}: the pin under "${moved.parentSelector}" would match nothing once this plan's pin moves ${moved.parentName} off ${moved.parentVersion}; pick one of the two pins, then re-run nui --json.`
+      );
+    }
+  }
+
   // ---- Unused overrides
   const freshUnused = new Set(fresh.unusedOverrides.map((o) => o.name));
   /** @type {Set<string>} */
@@ -436,10 +493,15 @@ export async function resolvePlan(plan, report) {
   for (const [name, spec] of Object.entries(overrides)) {
     const vuln = /** @type {Vuln} */ (vulns.get(name));
     const parents = typeof spec === 'string' ? (vuln.instances || []).map((i) => i.parentName) : spec.scoped.map((p) => p.parentName);
-    const dependents = [...new Set(parents.filter((p) => p != null && upgraded.has(p)))];
+    // A dependent this plan upgrades, or pins to another version.
+    const dependents = [
+      ...new Set(parents.filter(/** @returns {p is string} */ (p) => p != null && p !== name && (upgraded.has(p) || pinMoves(p).size > 0))),
+    ];
     if (dependents.length > 0) {
+      const pinnedOnly = dependents.filter((p) => !upgraded.has(p)).length;
+      const how = pinnedOnly === 0 ? 'upgraded' : pinnedOnly === dependents.length ? 'pinned' : 'upgraded or pinned';
       warnings.push(
-        `${name}: ${dependents.length === 1 ? 'its dependent' : 'its dependents'} ${dependents.join(', ')} ${dependents.length === 1 ? 'is' : 'are'} upgraded by this plan, which may fix it; see the two-pass order in nui --help.`
+        `${name}: ${dependents.length === 1 ? 'its dependent' : 'its dependents'} ${dependents.join(', ')} ${dependents.length === 1 ? 'is' : 'are'} ${how} by this plan, which may fix it; see the two-pass order in nui --help.`
       );
     }
   }

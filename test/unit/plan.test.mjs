@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildReport, reportToPlan } from '../../src/report.js';
-import { resolvePlan, applyPlan, planScope, exitCodeOf, PlanError, DRY_RUN_NOTE } from '../../src/plan.js';
+import { resolvePlan, applyPlan, planScope, exitCodeOf, decodePlanText, PlanError, DRY_RUN_NOTE } from '../../src/plan.js';
 import { loadProject } from '../../src/package-file.js';
 import { scopedOverrideSelection } from '../../src/override-select.js';
 import {
@@ -139,6 +139,45 @@ const scopedQs = () =>
       instanceFixture({ parentName: 'co-body', parentPath: 'node_modules/x/node_modules/co-body', parentVersion: '5.0.0', declaredRange: '^6.4.0', installedVersion: '6.9.0', vulnerable: true, safeCandidates: ['6.14.1'] }),
     ],
   });
+
+// co-body itself flagged too: its copy at 6.1.0 (under a) is pinnable, its copy
+// at 5.0.0 (under x) is already safe.
+const scopedCoBody = () =>
+  vulnFixture({
+    advisories: [{ vulnerable_versions: '>=6.0.0 <6.2.0', severity: 'high' }],
+    severity: 'high',
+    current: '6.1.0',
+    firstPatched: '6.2.0',
+    safeVersions: ['6.2.0'],
+    pinStrategy: 'scoped',
+    pinConflict: false,
+    inRangeFix: false,
+    heldBy: [],
+    instances: [
+      instanceFixture({ parentName: 'a', parentPath: 'node_modules/a', parentVersion: '1.0.0', declaredRange: '^6.0.0', installedVersion: '6.1.0', vulnerable: true, safeCandidates: ['6.2.0'] }),
+      instanceFixture({ parentName: 'x', parentPath: 'node_modules/x', parentVersion: '2.0.0', declaredRange: '^5.0.0', installedVersion: '5.0.0', vulnerable: false, safeCandidates: [] }),
+    ],
+  });
+
+// Windows PowerShell 5.1's `>` writes UTF-16LE with a byte-order mark; some
+// editors save UTF-8 with one.
+describe('decodePlanText', () => {
+  const json = '{"schema":"upgrade-interactive/plan@1","notes":["café"]}';
+
+  it('reads UTF-8, with or without a byte-order mark', () => {
+    assert.equal(decodePlanText(Buffer.from(json, 'utf8')), json);
+    assert.equal(decodePlanText(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(json, 'utf8')])), json);
+  });
+
+  it('reads UTF-16 in either byte order, by its byte-order mark', () => {
+    const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(json, 'utf16le')]);
+    const be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(json, 'utf16le').swap16()]);
+
+    assert.equal(decodePlanText(le), json);
+    assert.equal(decodePlanText(be), json);
+    assert.deepEqual(JSON.parse(decodePlanText(le)).notes, ['café']);
+  });
+});
 
 describe('planScope', () => {
   it('refuses a document that is not a plan, before any network call', () => {
@@ -586,6 +625,44 @@ describe('resolvePlan', () => {
     }
   });
 
+  // The same, when a pin in the plan moves the parent instead of an upgrade.
+  describe('a scoped pin keyed to a parent version another pin in the plan moves', () => {
+    it('is refused when the parent has a scoped fix that moves that copy', async () => {
+      const dir = await projectDir({ dependencies: { a: '^1.0.0' } });
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['co-body', scopedCoBody()], ['qs', scopedQs()]] }));
+      const edited = copy(plan);
+      for (const v of edited.vulnerabilities) v.apply = true;
+
+      assert.deepEqual(await problemsOf(edited, report), [
+        'qs: the pin under "co-body@6.1.0" would match nothing once this plan\'s pin moves co-body off 6.1.0; pick one of the two pins, then re-run nui --json.',
+      ]);
+    });
+
+    it('is refused when the parent has a global pin, which moves every copy', async () => {
+      const dir = await projectDir({ dependencies: { a: '^1.0.0' } });
+      const coBody = globalVuln({ instances: scopedCoBody().instances });
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['co-body', coBody], ['qs', scopedQs()]] }));
+      const edited = copy(plan);
+      for (const v of edited.vulnerabilities) v.apply = true;
+
+      assert.deepEqual(await problemsOf(edited, report), [
+        'qs: the pin under "co-body@6.1.0" would match nothing once this plan\'s pin moves co-body off 6.1.0; pick one of the two pins, then re-run nui --json.',
+      ]);
+    });
+
+    it('is accepted when the parent\'s pin leaves that copy alone', async () => {
+      const dir = await projectDir({ dependencies: { a: '^1.0.0' } });
+      // qs only under co-body 5.0.0, which co-body's fix doesn't pin.
+      const qs = scopedQs();
+      qs.instances = qs.instances.map((i) => ({ ...i, parentVersion: i.parentVersion === '6.1.0' ? '5.0.0' : '4.0.0' }));
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['co-body', scopedCoBody()], ['qs', qs]] }));
+      const edited = copy(plan);
+      for (const v of edited.vulnerabilities) v.apply = true;
+
+      assert.deepEqual(await problemsOf(edited, report), []);
+    });
+  });
+
   describe('warnings', () => {
     it('flags a pin whose dependent the plan upgrades, which may fix it', async () => {
       const dir = await projectDir({ dependencies: { nuxt: '^4.6.2' } });
@@ -600,6 +677,18 @@ describe('resolvePlan', () => {
       assert.deepEqual(warnings, [
         '@nuxt/vite-builder: its dependent nuxt is upgraded by this plan, which may fix it; see the two-pass order in nui --help.',
       ]);
+    });
+
+    it('flags a pin whose dependent another pin in the plan moves', async () => {
+      const dir = await projectDir({ dependencies: { a: '^1.0.0' } });
+      const qs = globalVuln({ instances: [instanceFixture({ parentName: 'co-body', parentPath: 'node_modules/co-body', declaredRange: '^1.0.0', installedVersion: '1.0.0', vulnerable: true })] });
+      const { report, plan } = await planFor(dir, depsFor({ vulns: [['co-body', scopedCoBody()], ['qs', qs]] }));
+      const edited = copy(plan);
+      for (const v of edited.vulnerabilities) v.apply = true;
+
+      const { warnings } = await resolvePlan(edited, report);
+
+      assert.deepEqual(warnings, ['qs: its dependent co-body is pinned by this plan, which may fix it; see the two-pass order in nui --help.']);
     });
 
     // A scoped fix under jsdom says nothing about nuxt's copy, which it leaves alone.

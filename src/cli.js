@@ -11,7 +11,7 @@ import { loadInstalledVersions } from './lockfile.js';
 import { resolveToggles, parseWorkspaceOptions, parseCliArgs } from './flags.js';
 import { runNpm } from './npm.js';
 import { buildReport, reportToPlan, stringifyPlan } from './report.js';
-import { applyPlan, inspectInstall, exitCodeOf, PlanError, RESULT_SCHEMA } from './plan.js';
+import { applyPlan, inspectInstall, exitCodeOf, decodePlanText, PlanError, RESULT_SCHEMA } from './plan.js';
 import { INFO } from './icons.js';
 import {
   formatSummary, formatIgnoredConfigNote, ignoredConfigText, headlessConfigKeys, formatUnreachableNote,
@@ -65,8 +65,9 @@ Options
   -h, --help      Show this help message
   -v, --version   Show the version number
 
-An unknown option is an error, and so is --apply given twice, so a typo can't
-change what a run writes.
+An unknown option is an error, and so are an argument that isn't an option, -w
+without a value, --dry-run without --apply and --apply given twice, so a typo
+can't change what a run writes.
 
 Install, audit and sectioning are on by default. Persist a preference either way
 with the NUI_INSTALL / NUI_AUDIT / NUI_SECTION environment variables, or a
@@ -148,17 +149,21 @@ Scripts and AI agents
   any override other than "$name", and a key such as "foo@^1" that covers the
   new range, since npm rejects one that differs from the range; a pin there
   bumps the range, so the same goes for it), and for a scoped pin under a
-  "parent@version" key when the plan upgrades that parent (a bare parent key is
-  fine). It warns, and goes on, about a pin an upgrade in the plan may make
-  unneeded, and about a pin and a removal on one override (the pin wins).
+  "parent@version" key when the plan upgrades that parent, or pins it off that
+  version (a bare parent key is fine). It warns, and goes on, about a pin an
+  upgrade or another pin in the plan may make unneeded, and about a pin and a
+  removal on one override (the pin wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
   A pin already in package.json is installed and checked like a written one.
+  A plan with a byte-order mark, or in UTF-16 as Windows PowerShell 5.1 writes
+  it, is read as well.
 
-  Exit codes for --apply: 0 written (and every pin landed); 1 refused or failed,
-  nothing written; 3 installed, but a pin didn't land (install.notLanded, with
-  each pin's route) or matched no installed package (install.unmatched); 4
-  npm install failed or couldn't start, after writing or for pins already in
+  Exit codes for --apply: 0 written, and every pin landed or the install is off
+  (install: null, so nothing was checked); 1 refused or failed, nothing
+  written; 3 installed, but a pin didn't land (install.notLanded, with each
+  pin's route) or matched no installed package (install.unmatched); 4 npm
+  install failed or couldn't start, after writing or for pins already in
   package.json (npm's code in install.code, null when it couldn't start).
   --json exits 0 whatever the plan holds.
   Under --json, stdout carries only the JSON document, errors included, and npm's
@@ -424,7 +429,7 @@ async function runApply(args, cli) {
   if (hint) process.stderr.write(hint);
   let raw;
   try {
-    raw = file === '-' ? await readStdin() : await readFile(path.resolve(file), 'utf8');
+    raw = decodePlanText(file === '-' ? await readStdin() : await readFile(path.resolve(file)));
   } catch (err) {
     fail(`Could not read the plan ${file}: ${/** @type {Error} */ (err).message}`, json);
     return;
@@ -487,12 +492,12 @@ async function runApply(args, cli) {
   process.exitCode = exitCodeOf(result);
 }
 
-/** @returns {Promise<string>} */
+/** @returns {Promise<Buffer>} */
 async function readStdin() {
-  let data = '';
-  process.stdin.setEncoding('utf8');
-  for await (const chunk of process.stdin) data += chunk;
-  return data;
+  /** @type {Buffer[]} */
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return Buffer.concat(chunks);
 }
 
 /**
