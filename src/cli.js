@@ -10,8 +10,8 @@ import { loadProject, applyProject } from './package-file.js';
 import { loadInstalledVersions } from './lockfile.js';
 import { resolveToggles, parseWorkspaceOptions, parseCliArgs } from './flags.js';
 import { runNpm } from './npm.js';
-import { buildReport, reportToPlan, stringifyPlan } from './report.js';
-import { applyPlan, inspectInstall, exitCodeOf, decodePlanText, PlanError, RESULT_SCHEMA } from './plan.js';
+import { asciiJson, buildReport, reportToPlan, stringifyPlan } from './report.js';
+import { applyPlan, inspectInstall, exitCodeOf, decodePlanText, PlanError, RESULT_SCHEMA, UNCHECKED_NOTE } from './plan.js';
 import { INFO } from './icons.js';
 import {
   formatSummary, formatIgnoredConfigNote, ignoredConfigText, headlessConfigKeys, formatUnreachableNote,
@@ -66,8 +66,8 @@ Options
   -v, --version   Show the version number
 
 An unknown option is an error, and so are an argument that isn't an option, -w
-without a value, --dry-run without --apply and --apply given twice, so a typo
-can't change what a run writes.
+without a value (or with an empty one), --dry-run without --apply and --apply
+given twice, so a typo can't change what a run writes.
 
 Install, audit and sectioning are on by default. Persist a preference either way
 with the NUI_INSTALL / NUI_AUDIT / NUI_SECTION environment variables, or a
@@ -100,8 +100,8 @@ Scripts and AI agents
     packages[].choice                 "current", "range" or "latest"; an option
                                       that is null isn't offered. "range" is the
                                       newest version the range allows; for an
-                                      exact version, the newest in its major, as
-                                      yarn does
+                                      exact version, the newest a ^ range would
+                                      allow, as yarn does
     vulnerabilities[].apply           true writes the pin o would stage, with
     vulnerabilities[].version         one of versions[] (fix "global"), or
     ...dependents[].version           one of that dependent's candidates[] (fix
@@ -112,7 +112,8 @@ Scripts and AI agents
                                       safe version for a global pin, the newest
                                       candidate for each dependent. A global pin
                                       rewrites an override already pinning that
-                                      package
+                                      package. Setting the other kind's field
+                                      is refused
     vulnerabilities[].route.remove    true deletes the overrides the route lists
     unusedOverrides[].remove          true deletes that unused override ("dead":
                                       nothing depends on the package any more;
@@ -123,8 +124,9 @@ Scripts and AI agents
   versions[].moves (each copy a global pin governs: alreadySafe; crossesMajor,
   the pin takes or keeps it past the major its dependent declares; lowers),
   narrowerKey (a key to write by hand that spares safe copies), unreachable
-  (packages whose registry lookup failed this run: missing from packages, or
-  fix "none" because no version could be checked),
+  (packages whose registry lookup failed this run: missing from packages, fix
+  "none" because no version could be checked, or an override left out of
+  unusedOverrides because it couldn't be judged),
   packages[].override (a pin an override already holds), untouched[] (copies a
   scoped fix leaves alone, and why), overridesNotInEffect[] (overrides in
   package.json the lockfile doesn't reflect: not unused, and not removable
@@ -148,23 +150,28 @@ Scripts and AI agents
   an override in package.json cancels (in effect or not: on a root dependency,
   any override other than "$name", and a key such as "foo@^1" that covers the
   new range, since npm rejects one that differs from the range; a pin there
-  bumps the range, so the same goes for it), and for a scoped pin under a
+  bumps the range, so the same goes for it; in a workspace, "$name" counts as
+  the root's range), and for a scoped pin under a
   "parent@version" key when the plan upgrades that parent, or pins it off that
   version (a bare parent key is fine). It warns, and goes on, about a pin an
   upgrade or another pin in the plan may make unneeded, and about a pin and a
   removal on one override (the pin wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
-  A pin already in package.json is installed and checked like a written one.
+  A pin already in package.json, as an override or as a root dependency's
+  range, is installed and checked like a written one.
   A plan with a byte-order mark, or in UTF-16 as Windows PowerShell 5.1 writes
-  it, is read as well.
+  it, is read as well, and --json writes non-ASCII as \\u escapes, which the
+  console's code page can't mangle.
 
-  Exit codes for --apply: 0 written, and every pin landed or the install is off
-  (install: null, so nothing was checked); 1 refused or failed, nothing
-  written; 3 installed, but a pin didn't land (install.notLanded, with each
-  pin's route) or matched no installed package (install.unmatched); 4 npm
-  install failed or couldn't start, after writing or for pins already in
-  package.json (npm's code in install.code, null when it couldn't start).
+  Exit codes for --apply: 0 written, and every pin landed, or the install is
+  off (install: null), or npm left no package-lock.json to read
+  (install.checked: false), so nothing was checked; 1 refused or failed,
+  nothing written; 3 installed, but a pin didn't land (install.notLanded, with
+  each pin's route) or matched no installed package (install.unmatched); 4 npm
+  install failed, was killed, or couldn't start, after writing or for pins
+  already in package.json (npm's code in install.code, 128 + the signal's
+  number when it was killed, null when it couldn't start).
   --json exits 0 whatever the plan holds.
   Under --json, stdout carries only the JSON document, errors included, and npm's
   output goes to stderr.
@@ -300,7 +307,7 @@ async function main() {
     // and on the npm release (docs/2026-11-04-field-report.md, F1), so say what
     // the lockfile holds and how to land it.
     if (alreadyPresent && alreadyPresent.length > 0) {
-      process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
+      process.stdout.write('\nThese pins were already in package.json, so nothing was written.\n');
       if (isMonorepoProject(project)) {
         await reportInstall(rootDir, rootOverrides, alreadyPresent, result.vulns);
       } else {
@@ -375,7 +382,7 @@ function fail(message, json, problems) {
     const doc = problems
       ? { schema: RESULT_SCHEMA, ok: false, problems }
       : { schema: RESULT_SCHEMA, ok: false, error: message };
-    process.stdout.write(`${JSON.stringify(doc, null, 2)}\n`);
+    process.stdout.write(asciiJson(`${JSON.stringify(doc, null, 2)}\n`));
   } else {
     process.stderr.write(problems ? `${message}\n${problems.map((p) => `  ${p}`).join('\n')}\n` : `${message}\n`);
   }
@@ -465,7 +472,7 @@ async function runApply(args, cli) {
   if (note) process.stderr.write(note);
 
   if (json) {
-    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    process.stdout.write(asciiJson(`${JSON.stringify(result, null, 2)}\n`));
   } else {
     for (const w of result.warnings) process.stderr.write(`${INFO} ${w}\n`);
     const wrote = result.applied.length > 0 || result.overrides.length > 0 || result.removed.length > 0;
@@ -477,11 +484,13 @@ async function runApply(args, cli) {
       if (dryRun) {
         process.stdout.write(`\n${result.notes.join('\n')}\n`);
       } else {
-        if (!wrote) process.stdout.write('\nThese overrides were already in package.json, so nothing was written.\n');
+        if (!wrote) process.stdout.write('\nThese pins were already in package.json, so nothing was written.\n');
         if (!result.install) {
           process.stdout.write(wrote ? '\nUpdated package.json. Run npm install to apply.\n' : 'Run npm install to apply them.\n');
         } else if (result.install.code !== 0) {
           process.stderr.write(formatInstallFailure(result.install.code, wrote));
+        } else if (!result.install.checked) {
+          process.stdout.write(`\n${UNCHECKED_NOTE}\n`);
         } else {
           const text = installText(result.install, result.npm, result.install.staleApplied);
           if (text) process.stdout.write(`\n${text}`);

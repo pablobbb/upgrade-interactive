@@ -10,13 +10,13 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { buildReport, reportToPlan } from '../../src/report.js';
-import { resolvePlan, applyPlan, planScope, exitCodeOf, decodePlanText, PlanError, DRY_RUN_NOTE } from '../../src/plan.js';
+import { resolvePlan, applyPlan, planScope, exitCodeOf, decodePlanText, PlanError, DRY_RUN_NOTE, UNCHECKED_NOTE } from '../../src/plan.js';
 import { loadProject } from '../../src/package-file.js';
 import { scopedOverrideSelection } from '../../src/override-select.js';
 import {
   FIXTURES_DIR, listFixtures, readJson, stageFixture, reportFixture, overridesFromVulns,
 } from '../fixture-helpers.mjs';
-import { instanceFixture, resultFixture, suggestionFixture, vulnFixture } from '../typed-fixtures.mjs';
+import { instanceFixture, planDependentFixture, resultFixture, suggestionFixture, vulnFixture } from '../typed-fixtures.mjs';
 import { present } from '../narrow.mjs';
 
 /**
@@ -253,6 +253,25 @@ describe('resolvePlan', () => {
       'minimist: no pin is offered (workspaces declare different ranges (^1.0.0 vs ^2.0.0) — upgrade each row instead).',
       'qs: "version" must be one of the offered versions (2.0.0, 2.1.0), not "1.9.0".',
       'left-pad: not an unused override now; re-run nui --json.',
+    ]);
+  });
+
+  // Dropped silently, the field would leave the pin at versions the agent
+  // didn't choose.
+  it('refuses a field that belongs to the other kind of fix', async () => {
+    const dir = await projectDir({ dependencies: { 'co-body': '^6.1.0' } });
+    const { report, plan } = await planFor(dir, depsFor({ vulns: [['qs', scopedQs()], ['ms', globalVuln({})]] }));
+    const edited = copy(plan);
+    const qs = present(edited.vulnerabilities.find((v) => v.name === 'qs'));
+    const ms = present(edited.vulnerabilities.find((v) => v.name === 'ms'));
+    qs.apply = true;
+    qs.version = '6.14.1';
+    ms.apply = true;
+    ms.dependents = [planDependentFixture({ path: 'node_modules/whatever', version: '9.9.9' })];
+
+    assert.deepEqual(await problemsOf(edited, report), [
+      'ms: a global fix takes "version", not "dependents"; re-run nui --json.',
+      'qs: a scoped fix takes each "dependents[].version", not "version"; leave it null.',
     ]);
   });
 
@@ -585,6 +604,34 @@ describe('resolvePlan', () => {
       assert.deepEqual(await problemsOf(edited, report), []);
     });
 
+    // Measured on npm 11.13.0: "$other" stands for another package's spec, which
+    // npm rejects beside a root dependency like any other value.
+    it('is refused on a root dependency whose override references another package', async () => {
+      const { report, edited, id } = await upgradeVue('root', '^3.5.40', { vue: '$other' });
+
+      assert.deepEqual(await problemsOf(edited, report), [eoverride(id, '$other')]);
+    });
+
+    // Measured on npm 11.13.0: "$vue" stands for the root's range, which a
+    // workspace's upgrade alone doesn't change, so the lockfile stays put.
+    it('resolves "$name" in a workspace to the root\'s range, after the plan\'s own root upgrade', async () => {
+      const dir = await projectDir(
+        { workspaces: ['packages/*'], dependencies: { vue: '^3.5.40' }, overrides: { vue: '$vue' } },
+        { 'packages/web': { name: '@acme/web', dependencies: { vue: '^3.5.40' } } }
+      );
+      const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns('^3.5.40', '^3.5.47', null) } }));
+      const edited = copy(plan);
+      const web = present(edited.packages.find((p) => p.path === 'packages/web'));
+      web.choice = 'range';
+
+      assert.deepEqual(await problemsOf(edited, report), [
+        `${web.id}: overrides pins vue $vue (the root's ^3.5.40), outside ^3.5.47; bump or remove the override first.`,
+      ]);
+
+      for (const p of edited.packages) p.choice = 'range';
+      assert.deepEqual(await problemsOf(edited, report), []);
+    });
+
     // Removing a child pin under the key leaves its "." pin in place.
     it('is still refused when the plan removes only a child pin under the same key', async () => {
       const overrides = { vue: { '.': '^3.5.40', 'brace-expansion': '2.1.4' } };
@@ -839,8 +886,43 @@ describe('applyPlan', () => {
     assert.equal(result.alreadyPresent.length, 1);
     assert.deepEqual(ran, ['npm install']);
     assert.equal(result.install?.code, 0);
+    assert.equal(present(result.install).checked, true);
     assert.equal(present(result.install).notLanded.length, 1, 'the untouched lockfile still holds the old copy');
     assert.equal(exitCodeOf(result), 3);
+  });
+
+  // A run with the install off bumped the root's range to the pin; the lockfile
+  // still holds the vulnerable copy, so the fix is offered again.
+  it('installs a pin on a root dependency whose range is already the pinned version', async () => {
+    const dir = await projectDir({ dependencies: { 'brace-expansion': '1.1.16' } });
+    const vuln = globalVuln({ current: '1.1.11', firstPatched: '1.1.16', safeVersions: ['1.1.16'] });
+    const deps = depsFor({ vulns: [['brace-expansion', vuln]] });
+    const { plan } = await planFor(dir, deps);
+    present(plan.vulnerabilities[0]).apply = true;
+    /** @type {string[]} */
+    const ran = [];
+
+    const { result } = await applyPlan(plan, { cwd: dir, runInstall: async () => (ran.push('npm install'), 0) }, deps);
+
+    assert.deepEqual(result.applied, []);
+    assert.deepEqual(result.alreadyPresent, [{ name: 'brace-expansion', to: '1.1.16' }]);
+    assert.deepEqual(ran, ['npm install']);
+  });
+
+  // package-lock=false in .npmrc, say: the audit still flags the declared
+  // range, so the plan holds a pin, but there's nothing to read it back from.
+  it('says nothing was checked when the install leaves no lockfile, and still exits 0', async () => {
+    const dir = await projectDir({ dependencies: { qs: '^6.10.0' } });
+    const deps = depsFor({ vulns: [['minimist', globalVuln({})]] });
+    const { plan } = await planFor(dir, deps);
+    present(plan.vulnerabilities[0]).apply = true;
+
+    const { result } = await applyPlan(plan, { cwd: dir, runInstall: async () => 0 }, deps);
+
+    assert.equal(result.overrides.length, 1);
+    assert.equal(present(result.install).checked, false);
+    assert.deepEqual(result.notes, [UNCHECKED_NOTE]);
+    assert.equal(exitCodeOf(result), 0);
   });
 
   it('refuses a plan for a project that changed before any network call', async () => {

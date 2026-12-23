@@ -167,6 +167,8 @@ export type Severity = 'critical' | 'high' | 'moderate' | 'low';
 export type PinRefusal =
   | { kind: 'reaches'; copy: string }
   | { kind: 'eoverride'; key: string; name: string; rootSpec: string | null }
+  /** The root lists the package only in a field the tool doesn't edit. */
+  | { kind: 'field'; name: string; field: 'optionalDependencies' | 'peerDependencies'; spec: string }
   | { kind: 'shadowed'; by: string; proposed?: undefined }
   | { kind: 'shadowed'; by: string; proposed: true; key: string; name: string; version: string };
 
@@ -549,6 +551,8 @@ export interface ResultNotLanded extends PinNotLanded {
 export interface ResultInstall {
   /** npm's exit code; null when npm couldn't be started. */
   code: number | null;
+  /** False when npm exited 0 but left no package-lock.json to read, so nothing below was checked. */
+  checked: boolean;
   notLanded: ResultNotLanded[];
   unmatched: PinUnmatched[];
   stale: StaleOverride[];

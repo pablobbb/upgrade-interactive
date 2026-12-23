@@ -95,7 +95,9 @@ export function parseCliArgs(args) {
     if (BARE_OPTIONS.has(a)) continue;
     if (a === '-w' || a === '--workspace') {
       const val = args[i + 1];
-      if (val === undefined || val.startsWith('-')) throw new Error(`${a} needs a workspace name or path`);
+      // An empty value is a variable that wasn't set (`-w "$WS"`): refused, or the
+      // run would quietly cover every workspace.
+      if (val === undefined || val === '' || val.startsWith('-')) throw new Error(`${a} needs a workspace name or path`);
       scoped = true;
       i++;
     } else if (a.startsWith('--workspace=') || a.startsWith('-w=')) {

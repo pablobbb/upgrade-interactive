@@ -5,12 +5,13 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, chmod, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 import { execNpm } from '../../src/npm.js';
+import { decodePlanText } from '../../src/plan.js';
 import { loadManifest, applyUpgrades } from '../../src/package-file.js';
 import { loadInstalledVersions } from '../../src/lockfile.js';
 import { computeVulnerabilities } from '../../src/vulnerabilities.js';
@@ -226,6 +227,93 @@ describe('nui --apply', () => {
     assert.ok(gap, JSON.stringify(result.install));
     assert.deepEqual(gap.copies.map((c) => c.version), ['6.16.0']);
     assert.match(gap.route, /npm update qs/);
+  });
+});
+
+// What only a real npm, or a real shell, shows: the unit tests can't reach these.
+describe('nui --apply against a real npm and shell', () => {
+  /**
+   * A temporary project with a lockfile-free root, run under asdf's Node.
+   *
+   * @param {Record<string, unknown>} manifest
+   */
+  async function project(manifest) {
+    const root = await mkdtemp(path.join(tmpdir(), 'nui-headless-'));
+    dirs.push(root);
+    await writeFile(path.join(root, '.tool-versions'), `nodejs ${process.versions.node}\n`);
+    await writeFile(path.join(root, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    return root;
+  }
+
+  // The out-of-memory killer, or a CI timeout. On Windows the tool runs the
+  // npm-cli.js beside npm.cmd, so a stand-in on PATH can't take its place.
+  it('exits 4 when npm install is killed by a signal', { skip: process.platform === 'win32' && 'npm is found another way on Windows' }, async () => {
+    const work = await staged('single-version-global');
+    const plan = applyFix(await planOf(work));
+    const bin = await mkdtemp(path.join(tmpdir(), 'nui-fake-npm-'));
+    dirs.push(bin);
+    const npm = path.join(bin, 'npm');
+    await writeFile(npm, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 11.13.0; exit 0; fi\nkill -9 $$\n');
+    await chmod(npm, 0o755);
+
+    const killed = { ...env, PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}` };
+    const child = spawn(process.execPath, [CLI, '--apply', '-', '--json'], { cwd: work, env: killed, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    child.stdin.end(JSON.stringify(plan));
+    const code = await new Promise((resolve) => child.on('close', resolve));
+
+    assert.equal(code, 4, stdout);
+    const result = /** @type {Extract<ResultDocument, { ok: true }>} */ (JSON.parse(stdout));
+    assert.equal(result.install?.code, 137);
+  });
+
+  // npm writes no lockfile with package-lock=false, but the audit still flags
+  // the declared range, so the plan holds a pin with nothing to read it back from.
+  it('says nothing was checked when npm writes no lockfile', async () => {
+    const root = await project({ name: 'no-lock', private: true, dependencies: { minimist: '1.2.0' } });
+    await writeFile(path.join(root, '.npmrc'), 'package-lock=false\n');
+    const plan = await planOf(root);
+    const minimist = plan.vulnerabilities.find((v) => v.name === 'minimist');
+    assert.ok(minimist && minimist.fix === 'global', `minimist should offer a pin: ${JSON.stringify(minimist)}`);
+    minimist.apply = true;
+
+    const { code, stdout, stderr } = await nui(root, ['--apply', '-', '--json'], JSON.stringify(plan));
+
+    assert.equal(code, 0, stderr);
+    const result = /** @type {Extract<ResultDocument, { ok: true }>} */ (JSON.parse(stdout));
+    assert.equal(result.install?.code, 0);
+    assert.equal(result.install?.checked, false);
+    assert.match(result.notes.join('\n'), /no package-lock\.json to read/);
+    await assert.rejects(access(path.join(root, 'package-lock.json')));
+  });
+
+  // Windows PowerShell 5.1's `>` decodes nui's output through the console's code
+  // page, then writes UTF-16LE with a byte-order mark. A workspace path with an
+  // accent has to survive both, in the scope and in an edited row.
+  it('round-trips a plan through Windows PowerShell 5.1', { skip: process.platform !== 'win32' && 'needs Windows PowerShell' }, async () => {
+    const root = await project({ name: 'ps', private: true, workspaces: ['packages/*'] });
+    const ws = path.join(root, 'packages', 'café');
+    await mkdir(ws, { recursive: true });
+    await writeFile(path.join(ws, 'package.json'), `${JSON.stringify({ name: 'cafe', version: '1.0.0', dependencies: { ms: '^2.0.0' } }, null, 2)}\n`);
+    await execNpm(['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: root, env, timeout: 120000 });
+    const quote = (/** @type {string} */ s) => `'${s.replace(/'/g, "''")}'`;
+    execFileSync('powershell', ['-NoProfile', '-Command', `& ${quote(process.execPath)} ${quote(CLI)} --json -w 'packages/café' > plan.json`], { cwd: root, env });
+
+    const bytes = await readFile(path.join(root, 'plan.json'));
+    assert.deepEqual([...bytes.subarray(0, 2)], [0xff, 0xfe], 'PowerShell 5.1 writes UTF-16LE with a byte-order mark');
+    const plan = /** @type {PlanDocument} */ (JSON.parse(decodePlanText(bytes)));
+    assert.deepEqual(plan.scope.filter, ['packages/café']);
+    const row = plan.packages.find((p) => p.path === 'packages/café');
+    assert.ok(row && row.options.range, JSON.stringify(plan.packages));
+    row.choice = 'range';
+    await writeFile(path.join(root, 'edited.json'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(JSON.stringify(plan), 'utf16le')]));
+
+    const { code, stdout, stderr } = await nui(root, ['--apply', 'edited.json', '--dry-run', '--json']);
+
+    assert.equal(code, 0, stderr);
+    const result = /** @type {Extract<ResultDocument, { ok: true }>} */ (JSON.parse(stdout));
+    assert.deepEqual(result.applied.map((a) => a.path), ['packages/café']);
   });
 });
 

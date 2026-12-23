@@ -215,6 +215,8 @@ test('parseCliArgs', async (t) => {
     assert.throws(() => parseCliArgs(['-w']), /-w needs a workspace name or path/);
     assert.throws(() => parseCliArgs(['--workspace', '--json']), /--workspace needs/);
     assert.throws(() => parseCliArgs(['-w=']), /-w needs/);
+    assert.throws(() => parseCliArgs(['--json', '-w', '']), /-w needs a workspace name or path/);
+    assert.throws(() => parseCliArgs(['--workspace', '']), /--workspace needs/);
     assert.throws(() => parseCliArgs(['--apply']), /--apply needs a plan file/);
     assert.throws(() => parseCliArgs(['--apply', '--json']), /--apply needs a plan file/);
     assert.throws(() => parseCliArgs(['--apply=']), /--apply needs a plan file/);

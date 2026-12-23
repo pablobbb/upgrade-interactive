@@ -698,6 +698,36 @@ export function checkInstall(packages, overrides, pins, vulns) {
   return check;
 }
 
+// A package the root lists only in optionalDependencies or peerDependencies is
+// still a direct dependency to npm, which rejects an override of it that differs
+// from that range (EOVERRIDE). The writer bumps only dependencies and
+// devDependencies in place, so a pin on the root's own edge is refused, not
+// written as a top-level override that would fail every later install.
+// Measured on npm 11.13.0.
+/**
+ * @param {string} name
+ * @param {PinInstance[]} instances
+ * @param {LockPackages | null | undefined} packages
+ */
+function markRootFieldRefusal(name, instances, packages) {
+  const root = packages && packages[''];
+  if (!root) return;
+  /** @param {'dependencies' | 'devDependencies' | 'optionalDependencies' | 'peerDependencies'} field */
+  const specIn = (field) => {
+    const section = root[field];
+    return section && typeof section === 'object' && typeof section[name] === 'string' ? section[name] : null;
+  };
+  if (specIn('dependencies') != null || specIn('devDependencies') != null) return;
+  for (const field of /** @type {const} */ (['optionalDependencies', 'peerDependencies'])) {
+    const spec = specIn(field);
+    if (spec == null) continue;
+    for (const i of instances) {
+      if (i.parentName == null) i.pinRefusal = { kind: 'field', name, field, spec };
+    }
+    return;
+  }
+}
+
 // Build the per-parent picture of where a vulnerable package is installed:
 // every dependent, the version its edge resolves to, whether that version is
 // vulnerable, and the safe versions its declared range could accept without a
@@ -1217,6 +1247,7 @@ export async function computeVulnerabilities(
     const pinStrategy = decidePinStrategy(rawInstances, publishedSafe);
     const instances = mergeInstancesByOverrideKey(rawInstances, manifestSet);
     markPinRefusals(name, instances, overrides, installed && installed.packages);
+    markRootFieldRefusal(name, instances, installed && installed.packages);
 
     // Would re-resolving fix every copy with no override at all? Each
     // dependent's newest in-range version must be verified safe and no

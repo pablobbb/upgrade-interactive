@@ -26,6 +26,9 @@ export function pinRefusalText(refusal) {
   if (refusal.kind === 'eoverride') {
     return `npm rejects "${refusal.key}" beside the root's ${refusal.name} ${refusal.rootSpec} (EOVERRIDE)`;
   }
+  if (refusal.kind === 'field') {
+    return `npm rejects an override of ${refusal.name}, which your package.json lists in ${refusal.field} (${refusal.spec}) (EOVERRIDE); edit that range by hand`;
+  }
   if (refusal.kind === 'reaches') return `npm would also apply the pin to ${refusal.copy}, and no fix suits both`;
   if (refusal.proposed) {
     return `npm keeps only one of the identical pins "${refusal.key}" and "${refusal.by}" (${refusal.name} ${refusal.version})`;
@@ -104,6 +107,8 @@ export function shouldScope(vuln) {
 /** @param {Vuln} vuln */
 export function isPinBlocked(vuln) {
   if (vuln.pinConflict) return true;
+  // A global pin is a top-level override, which reaches the root's own edge.
+  if (vuln.pinStrategy !== 'scoped' && (vuln.instances || []).some((i) => i.pinRefusal?.kind === 'field')) return true;
   return (
     vuln.pinStrategy === 'scoped' &&
     pinnableInstances(vuln).length === 0 &&
@@ -171,6 +176,7 @@ export function pinBlockedReason(vuln, name) {
     const refused = /** @type {PinInstance} */ ((vuln.instances || []).find((i) => i.pinRefusal));
     const lead = held.length > 0 ? heldText(held, name) : pinRefusalText(refused.pinRefusal);
     const route = noPinRoute(vuln, name);
+    if (!route && refused?.pinRefusal?.kind === 'field') return lead;
     if (!route) return `${lead} — edit overrides by hand`;
     if (route.removeOverrides.length === 0) return `${lead} — run ${route.run} instead`;
     return `${lead} — remove ${held.length > 1 ? 'those pins' : 'that pin'}, then run ${route.run}`;
@@ -201,13 +207,17 @@ function leavesMajor(range, version) {
 // declares, and whether the pin lowers it. A global pin moves copies within their
 // major too, and can lower them, which only the agent-mode plan shows in full; the
 // picker shows the major crossings (`crossedDependents`). The root's own edge is
-// left out: for a direct dependency `o` bumps the root's range instead.
+// left out. And for a root dependency the "global pin" is no override at all:
+// the writer bumps the root's range (`pinDirect`), which moves only the root's
+// copy, so no other copy is governed (measured on npm 11.13.0).
 /**
  * @param {Pick<Vuln, 'instances'>} vuln
  * @param {string} version
  */
 export function movedCopies(vuln, version) {
-  return (vuln.instances || [])
+  const instances = vuln.instances || [];
+  if (instances.some((i) => i.parentPath === '')) return [];
+  return instances
     .filter((i) => i.parentPath !== '')
     .map((instance) => ({
       instance,

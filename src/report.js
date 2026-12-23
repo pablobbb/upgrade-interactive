@@ -433,5 +433,18 @@ export function stringifyPlan(plan) {
   lines.push(`  "unusedOverrides": ${recordList('  ', unusedOverrides)},`);
   lines.push(`  "overridesNotInEffect": ${recordList('  ', overridesNotInEffect)},`);
   lines.push(`  "notes": ${recordList('  ', notes)}`);
-  return `{\n${lines.join('\n')}\n}\n`;
+  return asciiJson(`{\n${lines.join('\n')}\n}\n`);
+}
+
+/**
+ * JSON text with every non-ASCII character escaped (`\u00e9`). Windows
+ * PowerShell 5.1 decodes a program's output through the console's code page
+ * before `>` writes it, which mangles raw UTF-8 such as a workspace in
+ * `packages/café`: the plan read back would name a workspace that doesn't
+ * exist. Escapes are ASCII, so they survive, and JSON.parse restores them.
+ *
+ * @param {string} text  JSON, where non-ASCII can only appear inside strings
+ */
+export function asciiJson(text) {
+  return text.replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }

@@ -10,11 +10,27 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { constants } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import semver from 'semver';
 
 /** @import { ChildProcess } from 'node:child_process' */
+
+/**
+ * A finished npm's exit code. Killed by a signal (the out-of-memory killer, a
+ * CI timeout), it has none: that's a failure, given the shell's 128 + signal
+ * number, never a success.
+ *
+ * @param {number | null} code
+ * @param {NodeJS.Signals | null} signal
+ * @returns {number}
+ */
+export function childExitCode(code, signal) {
+  if (code !== null) return code;
+  const number = signal ? constants.signals[signal] : undefined;
+  return number ? 128 + number : 1;
+}
 
 /**
  * @typedef {object} NpmCommand
@@ -117,7 +133,7 @@ export function runNpm(args, { cwd, output = 'inherit' }) {
       resolve(null);
       return;
     }
-    child.on('exit', (code) => resolve(code ?? 0));
+    child.on('exit', (code, signal) => resolve(childExitCode(code, signal)));
     child.on('error', () => resolve(null));
   });
 }

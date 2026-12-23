@@ -587,6 +587,19 @@ describe('applyUpgrades', () => {
     assert.equal(res.removed.length, 0);
   });
 
+  // With a stale lockfile, the audit can call an override unused (nothing
+  // installed uses it yet) and offer the same pin as a fix.
+  it('lets a chosen pin that is already in the file win over a removal of it', async () => {
+    const dir = await project({ 'package.json': pkg({ overrides: { minimist: '1.2.6' } }) });
+    const m = await loadManifest(dir);
+
+    const res = await applyUpgrades(m, new Map(), { minimist: '1.2.6' }, ['minimist']);
+
+    assert.deepEqual((await readJson(dir)).overrides, { minimist: '1.2.6' });
+    assert.deepEqual(res.alreadyPresent, [{ name: 'minimist', to: '1.2.6' }]);
+    assert.deepEqual(res.removed, []);
+  });
+
   it('still removes a top-level override when the same-name addition is scoped under a parent', async () => {
     // The scoped addition writes `pkg-a › dep1`, a different key than the
     // top-level `dep1` pin the removal targets — so the removal must still run,

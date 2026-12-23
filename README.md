@@ -29,7 +29,8 @@ Linux, macOS and Windows.
 ## What it does
 
 - **Pick upgrades** per package — Current, Range (the newest version your range
-  allows; for an exact version, the newest in its major, as yarn does) or Latest
+  allows; for an exact version, the newest a `^` range would allow, as yarn
+  does) or Latest
   — keeping your `^` / `~` / exact modifier. Packages with nothing new are left
   out.
 - **See vulnerabilities** in direct and transitive dependencies: severity, CVE
@@ -84,8 +85,8 @@ Also `-w, --workspace <name>` and `--no-workspaces` (see
 [Workspaces](#workspaces)), `--json`, `--apply <file>` and `--dry-run` (see
 [Scripts and AI agents](#scripts-and-ai-agents)), `-h, --help` and
 `-v, --version`. An unknown option is an error, and so are an argument that isn't
-an option, `-w` without a value, `--dry-run` without `--apply` and `--apply`
-given twice, so a typo can't change what a run writes.
+an option, `-w` without a value (or with an empty one), `--dry-run` without
+`--apply` and `--apply` given twice, so a typo can't change what a run writes.
 
 The vulnerability check needs network access; offline, the tool says so and
 upgrades still work.
@@ -127,22 +128,24 @@ nui --apply plan.json              # write, npm install, read the lockfile back
 
 `--apply -` reads the plan from stdin; in a terminal it says how to end it
 (Ctrl+D, or Ctrl+Z then Enter on Windows). A plan with a byte-order mark, or in
-UTF-16 as Windows PowerShell 5.1's `>` writes it, is read as well. The plan
-records the run's scope, so `--apply` takes `-w`, `--no-workspaces` and
+UTF-16 as Windows PowerShell 5.1's `>` writes it, is read as well, and `--json`
+writes non-ASCII as `\u` escapes, which the console's code page can't mangle.
+The plan records the run's scope, so `--apply` takes `-w`, `--no-workspaces` and
 `--audit` from it and refuses them on the command line.
 
 An unedited plan writes nothing. The editable fields are a package's `choice`
 (`current`, `range` or `latest`), a vulnerability's `apply` with its `version`
-(a global fix) or each `dependents[].version` (a scoped one), a `route`'s
-`remove`, and an unused override's `remove`. The rest is what the picker shows:
-every advisory range, every copy a global pin moves (`moves`), a `narrowerKey`
-to write by hand, and any pin an override already holds (`override`).
-`unreachable` names the packages whose registry lookup failed: missing from
-`packages` for that run, or flagged with fix `none` because no version could be
-checked. `apply`
-only writes a pin. A `route` is a fix that needs none: set its `remove` to delete
-the overrides it lists, then run its command after `--apply`. That command is
-`npm update`, which moves every copy within its range, already-safe ones too.
+(a global fix) or each `dependents[].version` (a scoped one; setting the other
+kind's field is refused), a `route`'s `remove`, and an unused override's
+`remove`. The rest is what the picker shows: every advisory range, every copy a
+global pin moves (`moves`), a `narrowerKey` to write by hand, and any pin an
+override already holds (`override`). `unreachable` names the packages whose
+registry lookup failed: missing from `packages` for that run, flagged with fix
+`none` because no version could be checked, or an override of yours left out of
+`unusedOverrides` because it couldn't be judged. `apply` only writes a pin. A
+`route` is a fix that needs none: set its `remove` to delete the overrides it
+lists, then run its command after `--apply`. That command is `npm update`, which
+moves every copy within its range, already-safe ones too.
 
 A scoped fix pins every dependent it lists; only their versions can change. The
 plan removes no override besides unused ones and a route's: edit others by hand.
@@ -155,22 +158,26 @@ a scoped pin under a `parent@version` key when the plan upgrades that parent, or
 pins it off that version. On a root dependency, any override other than
 `"$name"` cancels an upgrade, and a pin too, which bumps the range; so does a
 key such as `foo@^1` that covers the new range, since npm rejects one that
-differs from the range (`EOVERRIDE`). It warns about a pin an upgrade or another
-pin in the plan may make unneeded, and about a pin and a removal on one override
-(the pin wins). So apply upgrades first, then run `--json` again before choosing
-fixes. A dry run can't tell whether npm will apply a pin; the install shows
-that.
+differs from the range (`EOVERRIDE`). In a workspace, a `"$name"` value counts
+as the root's range, which a workspace's upgrade alone doesn't change. It warns
+about a pin an upgrade or another pin in the plan may make unneeded, and about a
+pin and a removal on one override (the pin wins). So apply upgrades first, then
+run `--json` again before choosing fixes. A dry run can't tell whether npm will
+apply a pin; the install shows that.
 
-A pin you choose that's already in `package.json` is installed and checked like
-a written one: the picker only tells you to run `npm install`.
+A pin you choose that's already in `package.json`, as an override or as a root
+dependency's range, is installed and checked like a written one. When it's the
+only change, the picker doesn't install: it tells you to run `npm install`, or
+in a workspace repo reads the lockfile.
 
 `--apply` exits 0 when every pin landed, or when the install is off
-(`--no-install`, `NUI_INSTALL` or the config block; `install` is null, so
-nothing was checked), 1 when it refused the plan and wrote nothing, 3 when a pin
-didn't land or matched no installed package, and 4 when `npm install` failed.
-With `--json` it prints a result document, errors included, and npm's output
-goes to stderr. `--json` alone exits 0 whatever the plan holds: gate on the
-plan's contents, as below.
+(`--no-install`, `NUI_INSTALL` or the config block; `install` is null), or when
+npm left no `package-lock.json` to read (`install.checked` is false), so nothing
+was checked; 1 when it refused the plan and wrote nothing, 3 when a pin didn't
+land or matched no installed package, and 4 when `npm install` failed or was
+killed. With `--json` it prints a result document, errors included, and npm's
+output goes to stderr. `--json` alone exits 0 whatever the plan holds: gate on
+the plan's contents, as below.
 
 Recipes, each on `plan.json`:
 
@@ -191,7 +198,10 @@ jq -e '[.vulnerabilities[] | select(.fix == "global" or .fix == "scoped" or .rou
   npm aliases) are skipped.
 - Unlike yarn, **Latest** isn't offered when npm's `latest` tag is older than
   what your range already allows, since that would be a downgrade.
-- Only `dependencies` and `devDependencies` are scanned.
+- Only `dependencies` and `devDependencies` are scanned. A vulnerable package
+  the root lists only in `optionalDependencies` or `peerDependencies` gets no
+  pin, since npm rejects an override of it (`EOVERRIDE`): edit that range by
+  hand.
 - Pinning a package **and** something under it share one entry, using npm's
   `"."` key: `"vite": { ".": "7.3.6", "picomatch": "4.0.5" }`.
 - **Some override pins are refused** — ones npm would ignore, reject
@@ -204,7 +214,8 @@ jq -e '[.vulnerabilities[] | select(.fix == "global" or .fix == "scoped" or .rou
   installed at several majors and only the newer ones are vulnerable. The picker
   names the copies that are already safe. To leave them alone, write a key that
   starts where the advisory does, such as `"minimatch@>=7": "11.0.4"`, by hand;
-  the tool doesn't write one yet. npm applies it like any other override.
+  the tool doesn't write one yet. npm applies it like any other override. A pin
+  on one of your own dependencies moves no other copy: it's a bump of your range.
 - **In a workspace repo, npm often doesn't apply a new override.** A package
   already in the lockfile that only a workspace depends on keeps its version, and
   on npm 11.2 to 11.17, apart from 11.14, so does one the same install adds. A

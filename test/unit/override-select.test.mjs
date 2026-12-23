@@ -326,6 +326,17 @@ describe('movedCopies', () => {
     assert.deepEqual(moves([dep('', '^1.0.0', '1.0.0', true)], '2.0.0'), []);
   });
 
+  // The writer only bumps a root dependency's range, so the transitive copies
+  // stay where they are: listing them, or a narrower key to spare them, would
+  // describe a pin that's never written (measured on npm 11.13.0).
+  it('moves no other copy when the root depends on the package, and offers no narrower key', () => {
+    const instances = [dep('', '~2.0.2', '2.0.2', true), dep('node_modules/minimatch', '^1.1.7', '1.1.16', false)];
+    const vuln = vulnFixture({ instances, advisories: [{ vulnerable_versions: '>=2.0.0 <2.0.3' }] });
+
+    assert.deepEqual(moves(instances, '2.1.2'), []);
+    assert.deepEqual(crossedDependents(vuln, '2.1.2'), { crossed: [], alreadySafe: [] });
+  });
+
   it('agrees with crossedDependents on the copies past their major', () => {
     const instances = [dep('node_modules/glob', '^3.1.1', '3.1.5', false), dep('node_modules/a', '^10.1.1', '10.2.6', true)];
     const vuln = vulnFixture({ instances });

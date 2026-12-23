@@ -258,6 +258,11 @@ function writeOverrideSpec(json, name, spec, out, directField, applied, alreadyP
     if (from !== version) {
       section[name] = version;
       applied.push({ name, field, from, to: version });
+    } else {
+      // Already the pinned version (a run with the install off wrote it): the
+      // lockfile may still hold the vulnerable one, so it's installed and
+      // checked like any pin already present.
+      notePresent({ name, to: version });
     }
     return true;
   };
@@ -513,12 +518,15 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
     // pin under that key, so an accepted addition isn't clobbered by a
     // co-staged "drop unused override" for the same name. A scoped addition
     // nested under a parent touches a different key, so it does NOT shield the
-    // top-level removal.
-    const addedTopLevel = new Set(appliedOverrides.filter((o) => !o.parent).map((o) => o.name));
+    // top-level removal. A chosen pin already in the file counts as written: it
+    // was chosen because the lockfile doesn't have it yet, which is also what
+    // can make the audit call the same override unused.
+    const chosen = [...appliedOverrides, ...alreadyPresent];
+    const addedTopLevel = new Set(chosen.filter((o) => !o.parent).map((o) => o.name));
     for (const removal of removals) {
       if (typeof removal !== 'string') {
         // A held pin this run rewrote is the run's own now: the write wins.
-        const rewritten = appliedOverrides.some((o) => (o.parent ?? o.name) === removal.key && o.name === removal.name);
+        const rewritten = chosen.some((o) => (o.parent ?? o.name) === removal.key && o.name === removal.name);
         if (!rewritten && removeHeldPin(manifest.json.overrides, removal)) {
           // A pin under its own key, qualified or not ("foo", "foo@^1"), is a
           // top-level override: name the key. Anything else sits under a parent.

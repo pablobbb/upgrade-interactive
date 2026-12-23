@@ -45,6 +45,20 @@ describe('stringifyPlan', () => {
     });
   }
 
+  // Windows PowerShell 5.1 decodes output through the console's code page,
+  // which mangles raw UTF-8: a workspace path read back wouldn't match.
+  it('writes non-ASCII as escapes, so the text is ASCII and parses back the same', async () => {
+    const plan = await fixturePlan('stale-transitive-minimatch');
+    plan.packages[0].path = 'packages/café';
+    plan.notes = ['ü 😀'];
+
+    const text = stringifyPlan(plan);
+
+    assert.match(text, /"packages\/caf\\u00e9"/);
+    assert.ok(/^[\x00-\x7e]*$/.test(text), 'only ASCII');
+    assert.deepEqual(JSON.parse(text), plan);
+  });
+
   it('puts the identifier and the editable field first on each record', async () => {
     const text = stringifyPlan(await fixturePlan('stale-transitive-minimatch'));
 

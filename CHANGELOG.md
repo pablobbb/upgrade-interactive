@@ -25,7 +25,12 @@
   whose registry lookup failed (`unreachable`), so a missing package isn't read
   as "nothing new", nor a fix that couldn't be checked as "none". A plan with a
   byte-order mark, or in UTF-16 as Windows PowerShell 5.1 writes it, is read as
-  well.
+  well, and `--json` writes non-ASCII as `\u` escapes so the console's code page
+  can't mangle it. In a workspace, a `"$name"` override counts as the root's
+  range. A field of the other kind of fix (`version` on a scoped one,
+  `dependents` on a global one) is refused rather than ignored. When npm leaves
+  no `package-lock.json` to read, the result says nothing was checked
+  (`install.checked` is false).
 - **The report after `npm install` names a pin that matches nothing**: one under
   a `parent@version` key when no installed copy of the parent is at that version,
   as happens when the same run upgrades the parent. It used to go unreported.
@@ -45,6 +50,24 @@
 
 ### Fixed
 
+- **An `npm install` killed by a signal counted as a success.** An out-of-memory
+  kill or a CI timeout now fails the run, with 128 + the signal's number.
+- **A vulnerable package the root lists only in `optionalDependencies` or
+  `peerDependencies` gets no pin.** The tool wrote a top-level override, which
+  npm rejects for a direct dependency (`EOVERRIDE`), so every later install
+  failed. The row now says to edit that range by hand.
+- **A pin on a root dependency no longer claims to move other copies.** It's
+  written as a bump of the root's range, which moves only the root's copy, so
+  the picker no longer warns about the other copies crossing a major, or offers
+  a narrower key to spare them.
+- **A pin whose range is already in `package.json` is installed and checked.**
+  After a run with the install off, choosing the fix again wrote nothing and
+  installed nothing. It's now listed as already present, like an override.
+- **A chosen pin that is already an override survives a removal of the same
+  override** in the same run. With a stale lockfile, the audit can call it unused
+  and offer it as the fix at once; the removal used to win.
+- `-w ""` (an unset variable) is an error, like `-w` with no value. It used to
+  cover every workspace.
 - **Windows: the tool couldn't start `npm install`.** It spawned `npm.cmd`
   directly, which Node has refused without a shell since its April 2024 security
   releases (18.20.2, 20.12.2 and 22). It now runs the `npm-cli.js` beside the
@@ -64,8 +87,9 @@
   as `--dryrun` could have written for real. `-h` still shows the help whatever
   else is on the line.
 - **With no terminal, the error names `--json` and `--apply`.**
-- The README says what Range offers for an exact version: the newest in its
-  major, as yarn does. It used to say "the newest version your range allows".
+- The README and the site say what Range offers for an exact version: what `^`
+  would allow, as yarn does, so for `0.2.3` the newest `0.2.x`. They used to
+  say "the newest version your range allows".
 - CI also runs on Windows and macOS, and on npm 11.13.0 and 12.2.3.
 - The package's homepage on npm is now the project site,
   https://pablobbb.github.io/upgrade-interactive/, instead of the GitHub README.

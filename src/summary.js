@@ -151,13 +151,15 @@ export function headlessConfigKeys(command, dryRun = false) {
 /**
  * The stderr note `--json` prints for packages whose registry lookup failed, or
  * '' when every lookup worked. They're in the plan's `unreachable`: missing from
- * `packages`, or flagged with fix "none" because no version could be checked.
+ * `packages`, flagged with fix "none" because no version could be checked, or
+ * an override of yours left out of `unusedOverrides` because it couldn't be
+ * judged.
  *
  * @param {readonly string[]} names
  */
 export function formatUnreachableNote(names) {
   if (names.length === 0) return '';
-  return `${INFO} the registry lookup failed for ${names.join(', ')}: missing from packages, or fix "none" because no version could be checked (unreachable); try again\n`;
+  return `${INFO} the registry lookup failed for ${names.join(', ')}: missing from packages, fix "none" because no version could be checked, or an override left out of unusedOverrides (unreachable); try again\n`;
 }
 
 /**
@@ -253,7 +255,7 @@ export function formatSummary({
   // already fine", when the reason the audit flagged the package is that the
   // installed tree doesn't match the pin. Name them instead.
   if (alreadyPresent.length > 0) {
-    out += 'overrides already present (nothing written)\n';
+    out += 'pins already present (nothing written)\n';
     for (const change of alreadyPresent) {
       const target = change.parent ? `${change.parent} ${CHILD} ${change.name}` : change.name;
       out += `  ${target}  ${BECOMES} ${change.to}\n`;

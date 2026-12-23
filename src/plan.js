@@ -44,6 +44,10 @@ export const RESULT_SCHEMA = 'upgrade-interactive/result@1';
 // didn't land).
 export const DRY_RUN_NOTE = 'Dry run: nothing was written. Only the install shows whether npm applies the pins.';
 
+// npm writes no lockfile with package-lock=false in .npmrc, for example, and the
+// audit can still flag the declared ranges, so a plan can hold pins.
+export const UNCHECKED_NOTE = 'npm install left no package-lock.json to read, so no pin was checked (install.checked is false).';
+
 const STALE_PLAN = 'The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.';
 
 /** A plan `--apply` refuses, with every reason. */
@@ -277,6 +281,16 @@ export async function resolvePlan(plan, report) {
       problems.push(`${name}: no pin is offered (${now.reason}).`);
       continue;
     }
+    // A field of the other kind of fix would otherwise be dropped without a
+    // word, and the pin written with versions the agent didn't choose.
+    if (now.fix === 'global' && v.dependents != null) {
+      problems.push(`${name}: a global fix takes "version", not "dependents"; re-run nui --json.`);
+      continue;
+    }
+    if (now.fix === 'scoped' && v.version != null) {
+      problems.push(`${name}: a scoped fix takes each "dependents[].version", not "version"; leave it null.`);
+      continue;
+    }
     if (now.fix === 'global') {
       const offered = (now.versions ?? []).map((o) => o.version);
       if (typeof v.version !== 'string' || !offered.includes(v.version)) {
@@ -418,6 +432,31 @@ export async function resolvePlan(plan, report) {
     removals.flatMap((r) => (typeof r === 'string' ? [r] : overrideKeyName(r.key) === r.name ? [r.key] : []))
   );
   const rootOverrides = report.project.root.json.overrides;
+  // npm resolves a "$name" value to the root's spec for that package: after
+  // this plan, so a root upgrade in it counts. Measured on npm 11.13.0: a
+  // workspace's upgrade beside "ms": "$ms" installs the root's ms range, and
+  // on a root dependency any reference but its own fails with EOVERRIDE.
+  /** @param {string} ref  a package name */
+  const rootSpecOf = (ref) => {
+    const planned = (upgraded.get(ref) ?? []).find(({ id }) => freshPackages.get(id)?.path === '.');
+    if (planned) return planned.range;
+    const json = report.project.root.json;
+    for (const field of /** @type {const} */ (['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'])) {
+      const section = json[field];
+      if (isObject(section) && typeof section[ref] === 'string') return section[ref];
+    }
+    return null;
+  };
+  /**
+   * The spec an override value stands for, and how to show it.
+   *
+   * @param {string} value
+   */
+  const resolved = (value) => {
+    if (!value.startsWith('$')) return { spec: value, shown: value };
+    const spec = rootSpecOf(value.slice(1));
+    return { spec, shown: spec ? `${value} (the root's ${spec})` : value };
+  };
   /**
    * The overrides of `name` npm would reject beside a root dependency's new
    * range, each as a problem headed by `label`.
@@ -433,7 +472,9 @@ export async function resolvePlan(plan, report) {
     for (const [key, bucket] of Object.entries(rootOverrides)) {
       if (overrideKeyName(key) !== name || removedTopLevel.has(key)) continue;
       const held = typeof bucket === 'string' ? bucket : isObject(bucket) ? bucket['.'] : undefined;
-      if (typeof held === 'string' && held.startsWith('$')) continue;
+      // Only its own reference follows the root's range; "$other" is another
+      // package's spec, which npm rejects like any other value.
+      if (held === `$${name}`) continue;
       if (key === name) {
         if (typeof held === 'string' && held !== range) {
           found.push(
@@ -457,19 +498,20 @@ export async function resolvePlan(plan, report) {
         problems.push(...rootConflicts(id, name, range));
         continue;
       }
-      const pin = now.override;
-      if (pin && !pin.startsWith('$') && !removedTopLevel.has(name) && semver.validRange(pin) && !semver.subset(pin, range)) {
-        problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
+      const pin = now.override ? resolved(now.override) : null;
+      if (pin?.spec && !removedTopLevel.has(name) && semver.validRange(pin.spec) && !semver.subset(pin.spec, range)) {
+        problems.push(`${id}: overrides pins ${name} ${pin.shown}, outside ${range}; bump or remove the override first.`);
       }
       if (!isObject(rootOverrides)) continue;
       for (const [key, bucket] of Object.entries(rootOverrides)) {
         if (key === name || overrideKeyName(key) !== name || removedTopLevel.has(key)) continue;
         const held = typeof bucket === 'string' ? bucket : isObject(bucket) ? bucket['.'] : undefined;
-        if (typeof held === 'string' && held.startsWith('$')) continue;
+        if (typeof held !== 'string') continue;
         const selector = overrideKeySpec(key);
         if (!selector || !semver.validRange(selector) || !semver.intersects(selector, range)) continue;
-        if (typeof held === 'string' && semver.validRange(held) && !semver.subset(held, range)) {
-          problems.push(`${id}: the override "${key}" pins ${name} ${held}, outside ${range}; bump or remove the override first.`);
+        const value = resolved(held);
+        if (value.spec && semver.validRange(value.spec) && !semver.subset(value.spec, range)) {
+          problems.push(`${id}: the override "${key}" pins ${name} ${value.shown}, outside ${range}; bump or remove the override first.`);
         }
       }
     }
@@ -606,7 +648,7 @@ export async function applyPlan(plan, options, deps = {}) {
   const runInstall = options.runInstall ?? ((dir) => runNpm(['install'], { cwd: dir, output: installOutput }));
   const code = await runInstall(rootDir);
   /** @type {ResultInstall} */
-  const outcome = { code, notLanded: [], unmatched: [], stale: [], stillVulnerable: [], staleApplied: [] };
+  const outcome = { code, checked: false, notLanded: [], unmatched: [], stale: [], stillVulnerable: [], staleApplied: [] };
   if (code === 0) {
     const inspection = await inspectInstall(
       rootDir,
@@ -615,8 +657,10 @@ export async function applyPlan(plan, options, deps = {}) {
       report.auditResult?.vulns ?? null,
       { before: before?.packages ?? null, npm: report.npm }
     );
-    if (inspection) {
+    if (!inspection) result.notes.push(UNCHECKED_NOTE);
+    else {
       const { check, npm, staleApplied } = inspection;
+      outcome.checked = true;
       outcome.notLanded = check.notLanded.map((gap) => ({ ...gap, route: installRouteText(gap, npm) }));
       outcome.unmatched = check.unmatched;
       outcome.stale = check.stale;

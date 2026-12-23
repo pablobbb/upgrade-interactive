@@ -154,7 +154,7 @@ describe('formatUnreachableNote', () => {
   it('names each package and both ways it shows in the plan', () => {
     assert.equal(
       formatUnreachableNote(['is-odd', 'qs']),
-      'ⓘ the registry lookup failed for is-odd, qs: missing from packages, or fix "none" because no version could be checked (unreachable); try again\n'
+      'ⓘ the registry lookup failed for is-odd, qs: missing from packages, fix "none" because no version could be checked, or an override left out of unusedOverrides (unreachable); try again\n'
     );
   });
 });
