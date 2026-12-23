@@ -212,7 +212,7 @@ it needs:
   "schema": "upgrade-interactive/result@1",
   "ok": true,
   "dryRun": false,
-  "applied": [{ "name": "nuxt", "field": "dependencies", "from": "^4.6.2", "to": "^4.6.4", "workspace": "@acme/demo-nuxt" }],
+  "applied": [{ "name": "nuxt", "field": "dependencies", "from": "^4.6.2", "to": "^4.6.4", "workspace": "@acme/demo-nuxt", "path": "apps/demo-nuxt" }],
   "overrides": [{ "name": "glob", "to": "14.0.2" }],           // WrittenOverride
   "removed": [{ "name": "fast-uri" }],
   "alreadyPresent": [],

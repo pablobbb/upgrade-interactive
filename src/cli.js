@@ -467,7 +467,8 @@ async function runApply(args, cli) {
     if (!wrote && result.alreadyPresent.length === 0) {
       process.stdout.write('No changes in the plan.\n');
     } else {
-      process.stdout.write(formatSummary({ ...result, isMonorepo: isMonorepoProject(project) }));
+      const applied = result.applied.map(({ path: relPath, ...change }) => ({ ...change, relPath }));
+      process.stdout.write(formatSummary({ ...result, applied, isMonorepo: isMonorepoProject(project) }));
       if (dryRun) {
         process.stdout.write(`\n${result.notes.join('\n')}\n`);
       } else {

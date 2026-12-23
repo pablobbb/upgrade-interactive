@@ -395,7 +395,8 @@ export async function resolvePlan(plan, report) {
     for (const { id, range } of upgrades) {
       const now = freshPackages.get(id);
       if (!now) continue;
-      if (now.workspace === null) {
+      // By path: a workspace with no `name` has a null `workspace` too.
+      if (now.path === '.') {
         problems.push(...rootConflicts(id, name, range));
         continue;
       }
@@ -521,7 +522,7 @@ export async function applyPlan(plan, options, deps = {}) {
     ok: true,
     dryRun,
     npm: report.npm,
-    applied: applied.map(({ name, field, from, to, workspace }) => ({ name, field, from, to, workspace })),
+    applied: applied.map(({ name, field, from, to, workspace, relPath }) => ({ name, field, from, to, workspace, path: relPath })),
     overrides: written,
     removed,
     alreadyPresent,

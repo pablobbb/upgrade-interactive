@@ -563,7 +563,8 @@ export type ResultDocument =
       ok: true;
       dryRun: boolean;
       npm: string | null;
-      applied: (AppliedUpgrade & { workspace: string | null })[];
+      /** `path` is the manifest's directory from the root, as in the plan; a workspace may have no name. */
+      applied: (AppliedUpgrade & { workspace: string | null; path: string })[];
       overrides: WrittenOverride[];
       removed: RemovedOverride[];
       alreadyPresent: WrittenOverride[];

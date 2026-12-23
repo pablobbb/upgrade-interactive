@@ -419,7 +419,7 @@ describe('resolvePlan', () => {
     /**
      * A one-package project whose `vue` row the plan upgrades to ^3.5.47.
      *
-     * @param {'root' | 'workspace'} where
+     * @param {'root' | 'workspace' | 'nameless workspace'} where
      * @param {string} declared
      * @param {Record<string, any>} overrides
      * @param {[string, RemovableOverride][]} [removable]
@@ -427,7 +427,9 @@ describe('resolvePlan', () => {
     async function upgradeVue(where, declared, overrides, removable = []) {
       const dir = where === 'root'
         ? await projectDir({ dependencies: { vue: declared }, overrides })
-        : await projectDir({ workspaces: ['packages/*'], overrides }, { 'packages/web': { name: '@acme/web', dependencies: { vue: declared } } });
+        : await projectDir({ workspaces: ['packages/*'], overrides }, {
+            'packages/web': { ...(where === 'workspace' && { name: '@acme/web' }), dependencies: { vue: declared } },
+          });
       const { report, plan } = await planFor(dir, depsFor({ suggestions: { vue: columns(declared, '^3.5.47', null) }, removable }));
       const edited = copy(plan);
       edited.packages[0].choice = 'range';
@@ -454,10 +456,21 @@ describe('resolvePlan', () => {
       assert.deepEqual(await problemsOf(edited, report), [`${id}: overrides pins vue ^3.5.0, outside ^3.5.47; bump or remove the override first.`]);
     });
 
-    it('accepts an upgrade in a workspace whose range still covers the pin', async () => {
-      const { report, edited } = await upgradeVue('workspace', '^3.5.40', { vue: '3.5.47' });
+    // A workspace with no `name` has a null `workspace`, like the root: it
+    // still gets the workspace rule, not EOVERRIDE.
+    for (const where of /** @type {const} */ (['workspace', 'nameless workspace'])) {
+      it(`accepts an upgrade in a ${where} whose range still covers the pin`, async () => {
+        const { report, edited } = await upgradeVue(where, '^3.5.40', { vue: '3.5.47' });
 
-      assert.deepEqual(await problemsOf(edited, report), []);
+        assert.deepEqual(await problemsOf(edited, report), []);
+      });
+    }
+
+    it('is refused in a nameless workspace when the pin falls outside the new range', async () => {
+      const { report, edited, id } = await upgradeVue('nameless workspace', '^3.5.40', { vue: '3.5.43' });
+
+      assert.equal(edited.packages[0].workspace, null);
+      assert.deepEqual(await problemsOf(edited, report), [`${id}: overrides pins vue 3.5.43, outside ^3.5.47; bump or remove the override first.`]);
     });
 
     // npm 11.13.0 fails the install unless a root dependency's override is the
@@ -756,6 +769,23 @@ describe('applyPlan', () => {
       assert.deepEqual(err.problems, ['The project changed since the plan was made (package.json or package-lock.json); re-run nui --json.']);
       return true;
     });
+  });
+
+  // The plain-text summary heads a nameless workspace's upgrades with its path,
+  // and an agent tells them from the root's the same way.
+  it("gives each applied upgrade its manifest's path, for a workspace with no name", async () => {
+    const dir = await projectDir({ workspaces: ['packages/*'], dependencies: { react: '^18.2.0' } }, {
+      'packages/a': { dependencies: { react: '^18.2.0' } },
+    });
+    const { plan } = await planFor(dir, depsFor({ suggestions: { react: columns('^18.2.0', '^18.3.1', null) } }));
+    for (const p of plan.packages) p.choice = 'range';
+
+    const { result } = await applyPlan(plan, { cwd: dir, dryRun: true }, depsFor({ suggestions: { react: columns('^18.2.0', '^18.3.1', null) } }));
+
+    assert.deepEqual(
+      result.applied.map(({ workspace, path }) => ({ workspace, path })),
+      [{ workspace: null, path: '.' }, { workspace: null, path: 'packages/a' }]
+    );
   });
 
   it('skips the install when the toggle is off, asking with the loaded project', async () => {
