@@ -149,12 +149,13 @@ plan removes no override besides unused ones and a route's: edit others by hand.
 audit can't run for a plan with fixes or removals. It also refuses an upgrade and
 a pin on one package, an upgrade an override cancels (in effect or not), and a
 scoped pin under a `parent@version` key when the plan upgrades that parent. On a
-root dependency, any override other than `"$name"` cancels an upgrade, a key
-such as `foo@^1` too when it covers the new range, since npm rejects one that
-differs from the range (`EOVERRIDE`). It warns about a pin an upgrade in the plan may make unneeded, and
-about a pin and a removal on one override (the pin wins). So apply upgrades
-first, then run `--json` again before choosing fixes. A dry run can't tell
-whether npm will apply a pin; the install shows that.
+root dependency, any override other than `"$name"` cancels an upgrade, and a pin
+too, which bumps the range; so does a key such as `foo@^1` that covers the new
+range, since npm rejects one that differs from the range (`EOVERRIDE`). It warns
+about a pin an upgrade in the plan may make unneeded, and about a pin and a
+removal on one override (the pin wins). So apply upgrades first, then run
+`--json` again before choosing fixes. A dry run can't tell whether npm will
+apply a pin; the install shows that.
 
 A pin you choose that's already in `package.json` is installed and checked like
 a written one: the picker only tells you to run `npm install`.

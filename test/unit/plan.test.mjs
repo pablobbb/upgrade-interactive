@@ -507,6 +507,26 @@ describe('resolvePlan', () => {
       assert.deepEqual(await problemsOf(edited, report), []);
     });
 
+    // A pin on a root dependency bumps its range and leaves its override alone,
+    // so npm would fail the install just as for an upgrade.
+    it("is refused for a pin on a root dependency its own override holds, unless it's \"$name\"", async () => {
+      for (const [held, expected] of /** @type {const} */ ([['2.1.0', true], ['$qs', false]])) {
+        const dir = await projectDir({ dependencies: { qs: '2.1.0' }, overrides: { qs: held } });
+        const { report, plan } = await planFor(dir, depsFor({ vulns: [['qs', globalVuln({})]] }));
+        const edited = copy(plan);
+        edited.vulnerabilities[0].apply = true;
+        edited.vulnerabilities[0].version = '2.0.0';
+
+        assert.deepEqual(
+          await problemsOf(edited, report),
+          expected
+            ? [`qs (the pin bumps the root's range to 2.0.0): overrides pins qs 2.1.0, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$qs".`]
+            : [],
+          held
+        );
+      }
+    });
+
     it('accepts an upgrade of a root dependency whose override is "$name"', async () => {
       const { report, edited } = await upgradeVue('root', '^3.5.40', { vue: '$vue' });
 

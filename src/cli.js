@@ -144,11 +144,11 @@ Scripts and AI agents
   choice isn't offered, for an upgrade and a pin on one package, for an upgrade
   an override in package.json cancels (in effect or not: on a root dependency,
   any override other than "$name", and a key such as "foo@^1" that covers the
-  new range, since npm rejects one that differs from the range), and for a
-  scoped pin under a "parent@version" key when the plan upgrades that parent (a
-  bare parent key is fine). It warns, and goes on, about a pin an upgrade in the
-  plan may make unneeded, and about a pin and a removal on one override (the pin
-  wins).
+  new range, since npm rejects one that differs from the range; a pin there
+  bumps the range, so the same goes for it), and for a scoped pin under a
+  "parent@version" key when the plan upgrades that parent (a bare parent key is
+  fine). It warns, and goes on, about a pin an upgrade in the plan may make
+  unneeded, and about a pin and a removal on one override (the pin wins).
   -w, --no-workspaces and --audit come from the plan, so --apply refuses them.
   A dry run can't tell whether npm will apply a pin; only the install shows that.
   A pin already in package.json is installed and checked like a written one.
@@ -398,7 +398,9 @@ async function runReport(args) {
     const report = await buildReport(project, { audit: toggles.audit, scope: { workspaces, filter, audit: toggles.audit } });
     const notes = ignored ? [ignored] : [];
     if (report.unreachable.length > 0) {
-      process.stderr.write(`${INFO} the registry lookup failed for ${report.unreachable.join(', ')}; missing from the plan (unreachable)\n`);
+      process.stderr.write(
+        `${INFO} the registry lookup failed for ${report.unreachable.join(', ')}: missing from packages, or fix "none" because no version could be checked (unreachable); try again\n`
+      );
     }
     text = stringifyPlan(await reportToPlan(report, { notes }));
   } catch (err) {
@@ -419,6 +421,11 @@ async function runReport(args) {
 async function runApply(args, cli) {
   const { json, dryRun } = cli;
   const file = /** @type {string} */ (cli.applyFile);
+  // With nothing piped in, reading stdin would wait silently for Ctrl-D.
+  if (file === '-' && process.stdin.isTTY) {
+    fail('--apply - reads the plan from stdin; pipe one in, or name the file.', json);
+    return;
+  }
   let raw;
   try {
     raw = file === '-' ? await readStdin() : await readFile(path.resolve(file), 'utf8');

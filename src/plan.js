@@ -361,33 +361,53 @@ export async function resolvePlan(plan, report) {
     removals.flatMap((r) => (typeof r === 'string' ? [r] : overrideKeyName(r.key) === r.name ? [r.key] : []))
   );
   const rootOverrides = report.project.root.json.overrides;
+  /**
+   * The overrides of `name` npm would reject beside a root dependency's new
+   * range, each as a problem headed by `label`.
+   *
+   * @param {string} label
+   * @param {string} name
+   * @param {string} range
+   */
+  const rootConflicts = (label, name, range) => {
+    if (!isObject(rootOverrides)) return [];
+    /** @type {string[]} */
+    const found = [];
+    for (const [key, bucket] of Object.entries(rootOverrides)) {
+      if (overrideKeyName(key) !== name || removedTopLevel.has(key)) continue;
+      const held = typeof bucket === 'string' ? bucket : isObject(bucket) ? bucket['.'] : undefined;
+      if (typeof held === 'string' && held.startsWith('$')) continue;
+      if (key === name) {
+        if (typeof held === 'string' && held !== range) {
+          found.push(
+            `${label}: overrides pins ${name} ${held}, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$${name}".`
+          );
+        }
+      } else if (risksEoverride(key, bucket, range)) {
+        found.push(
+          `${label}: the override "${key}" also applies to ${name} ${range}, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`
+        );
+      }
+    }
+    return found;
+  };
   for (const [name, upgrades] of upgraded) {
     for (const { id, range } of upgrades) {
       const now = freshPackages.get(id);
       if (!now) continue;
+      if (now.workspace === null) {
+        problems.push(...rootConflicts(id, name, range));
+        continue;
+      }
       const pin = now.override;
-      if (pin && !pin.startsWith('$') && !removedTopLevel.has(name)) {
-        if (now.workspace === null) {
-          problems.push(
-            `${id}: overrides pins ${name} ${pin}, and npm rejects an override of a root dependency that differs from its range (EOVERRIDE); remove the override first, or set it to "$${name}".`
-          );
-        } else if (semver.validRange(pin) && !semver.subset(pin, range)) {
-          problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
-        }
+      if (pin && !pin.startsWith('$') && !removedTopLevel.has(name) && semver.validRange(pin) && !semver.subset(pin, range)) {
+        problems.push(`${id}: overrides pins ${name} ${pin}, outside ${range}; bump or remove the override first.`);
       }
       if (!isObject(rootOverrides)) continue;
       for (const [key, bucket] of Object.entries(rootOverrides)) {
         if (key === name || overrideKeyName(key) !== name || removedTopLevel.has(key)) continue;
         const held = typeof bucket === 'string' ? bucket : isObject(bucket) ? bucket['.'] : undefined;
         if (typeof held === 'string' && held.startsWith('$')) continue;
-        if (now.workspace === null) {
-          if (risksEoverride(key, bucket, range)) {
-            problems.push(
-              `${id}: the override "${key}" also applies to ${name} ${range}, and npm rejects one that differs from a root dependency's range (EOVERRIDE); remove the override first.`
-            );
-          }
-          continue;
-        }
         const selector = overrideKeySpec(key);
         if (!selector || !semver.validRange(selector) || !semver.intersects(selector, range)) continue;
         if (typeof held === 'string' && semver.validRange(held) && !semver.subset(held, range)) {
@@ -395,6 +415,15 @@ export async function resolvePlan(plan, report) {
         }
       }
     }
+  }
+
+  // A pin on a root dependency is written as a bump of its range to the pinned
+  // version (`pinDirect` in src/package-file.js), which leaves the package's own
+  // overrides as they are: the same rule applies to it as to an upgrade.
+  for (const [name, spec] of Object.entries(overrides)) {
+    if (!directNames.has(name)) continue;
+    const bump = typeof spec === 'string' ? spec : spec.scoped.find((p) => p.parentName == null)?.version;
+    if (bump) problems.push(...rootConflicts(`${name} (the pin bumps the root's range to ${bump})`, name, bump));
   }
 
   if (problems.length > 0) throw new PlanError(problems);
