@@ -10,11 +10,27 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { constants } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import semver from 'semver';
 
 /** @import { ChildProcess } from 'node:child_process' */
+
+/**
+ * A finished npm's exit code. Killed by a signal (the out-of-memory killer, a
+ * CI timeout), it has none: that's a failure, given the shell's 128 + signal
+ * number, never a success.
+ *
+ * @param {number | null} code
+ * @param {NodeJS.Signals | null} signal
+ * @returns {number}
+ */
+export function childExitCode(code, signal) {
+  if (code !== null) return code;
+  const number = signal ? constants.signals[signal] : undefined;
+  return number ? 128 + number : 1;
+}
 
 /**
  * @typedef {object} NpmCommand
@@ -96,24 +112,28 @@ export function npmCommand(args, context = {}) {
 }
 
 /**
- * Runs npm with its output on this process's terminal.
+ * Runs npm with its output on this process's terminal: all of it with `output:
+ * 'inherit'`, or all of it on stderr with `'stderr'`, which keeps stdout for a
+ * JSON document (agent mode's `--json`).
  *
  * @param {string[]} args
- * @param {{ cwd: string }} options
+ * @param {{ cwd: string, output?: 'inherit' | 'stderr' }} options
  * @returns {Promise<number | null>} npm's exit code, or null when it couldn't be started
  */
-export function runNpm(args, { cwd }) {
+export function runNpm(args, { cwd, output = 'inherit' }) {
   return new Promise(/** @param {(code: number | null) => void} resolve */ (resolve) => {
     /** @type {ChildProcess} */
     let child;
     try {
       const how = npmCommand(args);
-      child = spawn(how.command, how.args, { cwd, stdio: 'inherit', windowsVerbatimArguments: how.windowsVerbatimArguments });
+      /** @type {import('node:child_process').StdioOptions} */
+      const stdio = output === 'stderr' ? ['ignore', 2, 2] : 'inherit';
+      child = spawn(how.command, how.args, { cwd, stdio, windowsVerbatimArguments: how.windowsVerbatimArguments });
     } catch {
       resolve(null);
       return;
     }
-    child.on('exit', (code) => resolve(code ?? 0));
+    child.on('exit', (code, signal) => resolve(childExitCode(code, signal)));
     child.on('error', () => resolve(null));
   });
 }

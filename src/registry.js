@@ -1,10 +1,10 @@
 // Minimal npm registry client.
 // Uses the "abbreviated" metadata format (much smaller / faster than full docs).
 
-/** @import { Advisory, BulkAdvisories, PackageMeta } from './types.js' */
+/** @import { Advisory, BulkAdvisories, PackageLookup, PackageMeta } from './types.js' */
 
 const REGISTRY = 'https://registry.npmjs.org';
-/** @type {Map<string, Promise<PackageMeta | null>>} */
+/** @type {Map<string, Promise<PackageLookup>>} */
 const cache = new Map();
 
 /** @param {string} name */
@@ -26,6 +26,19 @@ function encodePackageName(name) {
  * @returns {Promise<PackageMeta | null>}
  */
 export async function fetchPackageMeta(name) {
+  return (await lookupPackage(name)).meta;
+}
+
+/**
+ * The same lookup, saying whether it failed: a network error, a rate limit or a
+ * server error, as opposed to a package the registry doesn't have (404, as for a
+ * private package) or one with no versions. A failed package is missing from the
+ * list for this run only, which a script can't tell apart from "nothing new".
+ *
+ * @param {string} name
+ * @returns {Promise<PackageLookup>}
+ */
+export async function lookupPackage(name) {
   const cached = cache.get(name);
   if (cached) return cached;
 
@@ -37,16 +50,16 @@ export async function fetchPackageMeta(name) {
           'User-Agent': 'upgrade-interactive',
         },
       });
-      if (!res.ok) return null;
+      if (!res.ok) return { meta: null, failed: res.status !== 404 };
       const json = /** @type {{ versions?: Record<string, unknown>, 'dist-tags'?: Record<string, string> }} */ (
         await res.json()
       );
       const versions = Object.keys(json.versions || {});
       const distTags = json['dist-tags'] || {};
-      if (versions.length === 0) return null;
-      return { versions, distTags };
+      if (versions.length === 0) return { meta: null, failed: false };
+      return { meta: { versions, distTags }, failed: false };
     } catch {
-      return null;
+      return { meta: null, failed: true };
     }
   })();
 

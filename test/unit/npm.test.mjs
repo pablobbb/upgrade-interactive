@@ -6,7 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { npmCommand, execNpm, runNpm, npmVersion, npmUpdateAppliesPins } from '../../src/npm.js';
+import { npmCommand, execNpm, runNpm, npmVersion, npmUpdateAppliesPins, childExitCode } from '../../src/npm.js';
 
 const NODE = 'C:\\nodejs\\node.exe';
 
@@ -132,5 +132,19 @@ describe('npmUpdateAppliesPins', () => {
     for (const version of ['10.8.1', '11.22.0', '12.1.0', '12.3.0', '13.0.0', '11.20.0-pre.1', 'not a version', '', null, undefined]) {
       assert.equal(npmUpdateAppliesPins(version), 'unknown', String(version));
     }
+  });
+});
+
+describe('childExitCode', () => {
+  it('passes an exit code through', () => {
+    assert.equal(childExitCode(0, null), 0);
+    assert.equal(childExitCode(1, null), 1);
+  });
+
+  // An npm killed by a signal has no code; it used to count as 0.
+  it('fails an npm killed by a signal, as 128 + its number', () => {
+    assert.equal(childExitCode(null, 'SIGKILL'), 137);
+    assert.equal(childExitCode(null, 'SIGTERM'), 143);
+    assert.equal(childExitCode(null, null), 1);
   });
 });

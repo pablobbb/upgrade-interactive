@@ -12,8 +12,15 @@ import path from 'node:path';
 import {
   formatSummary,
   formatIgnoredConfigNote,
+  ignoredConfigText,
+  headlessConfigKeys,
+  formatUnreachableNote,
+  formatInstallFailure,
+  stdinPlanHint,
+  STDIN_PLAN_HINT,
   formatInstallCheck,
   formatStaleApplied,
+  installRouteText,
   isMonorepoProject,
   manifestPathsOf,
 } from '../../src/summary.js';
@@ -126,6 +133,61 @@ describe('formatSummary — monorepo output', () => {
   });
 });
 
+// Agent mode's CLI text: what --json and --apply print around the documents.
+
+describe('headlessConfigKeys', () => {
+  // A note naming a setting the run doesn't use would claim something was lost.
+  it('names the audit setting for --json, the install setting for --apply, and none on a dry run', () => {
+    assert.deepEqual(headlessConfigKeys('report'), ['audit']);
+    assert.deepEqual(headlessConfigKeys('apply'), ['install']);
+    assert.deepEqual(headlessConfigKeys('apply', true), []);
+  });
+});
+
+describe('formatUnreachableNote', () => {
+  it('says nothing when every lookup worked', () => {
+    assert.equal(formatUnreachableNote([]), '');
+  });
+
+  // A flagged package whose lookup failed is in the plan, with fix "none", so
+  // the note can't call every one missing.
+  it('names each package and both ways it shows in the plan', () => {
+    assert.equal(
+      formatUnreachableNote(['is-odd', 'qs']),
+      'ⓘ the registry lookup failed for is-odd, qs: missing from packages, fix "none" because no version could be checked, or an override left out of unusedOverrides (unreachable); try again\n'
+    );
+  });
+});
+
+describe('formatInstallFailure', () => {
+  it("gives npm's code, and says package.json was written when it was", () => {
+    assert.equal(
+      formatInstallFailure(1, true),
+      'npm install failed with exit code 1. package.json was written, so run it again once the error is fixed.\n'
+    );
+    assert.equal(
+      formatInstallFailure(null, true),
+      'Failed to run npm install. package.json was written, so run it manually to finish updating your lockfile.\n'
+    );
+  });
+
+  // A plan whose pins were all already present installs without writing.
+  it("doesn't claim a write when the install ran for pins already present", () => {
+    assert.equal(formatInstallFailure(1, false), 'npm install failed with exit code 1. Run it again once the error is fixed.\n');
+    assert.equal(formatInstallFailure(null, false), 'Failed to run npm install. Run it manually to finish updating your lockfile.\n');
+  });
+});
+
+describe('stdinPlanHint', () => {
+  // Reading a terminal would otherwise wait silently for the end of input.
+  it('tells a terminal how to end the plan, and stays quiet for a pipe or a file', () => {
+    assert.equal(stdinPlanHint('-', true), `${STDIN_PLAN_HINT}\n`);
+    assert.equal(stdinPlanHint('-', false), '');
+    assert.equal(stdinPlanHint('-', undefined), '');
+    assert.equal(stdinPlanHint('plan.json', true), '');
+  });
+});
+
 describe('formatIgnoredConfigNote', () => {
   // A project as loadProject returns it: manifests[0] is the root, and `root` is
   // that same object (identity is what separates root from workspace here).
@@ -192,6 +254,26 @@ describe('formatIgnoredConfigNote', () => {
     const p = project(ws('packages/api', { install: false, audit: false }));
 
     assert.match(formatIgnoredConfigNote(p, { ...ON, audit: false }), /packages\/api\/package\.json \(install\)/);
+  });
+
+  // Agent mode: --json installs and renders nothing, and --apply takes its audit
+  // from the plan, so a workspace's value for those changes nothing.
+  it('considers only the keys the run uses, when given', () => {
+    const p = project(ws('packages/api', { install: false, audit: false, section: false }));
+
+    assert.match(formatIgnoredConfigNote(p, ON, ['audit']), /packages\/api\/package\.json \(audit\)/);
+    assert.equal(formatIgnoredConfigNote(project(ws('packages/api', { audit: false, section: false })), ON, ['install']), '');
+  });
+
+  // The plan's notes[] carries this text, so it must not depend on the icon.
+  it('gives the same note as plain text, without the icon or newline', () => {
+    const p = project(ws('packages/api', { install: false }));
+
+    assert.equal(
+      ignoredConfigText(p, ON),
+      'ignoring "upgrade-interactive" in packages/api/package.json (install) — settings come from the root package.json'
+    );
+    assert.equal(ignoredConfigText(project(), ON), '');
   });
 
   it('ignores non-boolean values, which resolveToggle would not honor either', () => {
@@ -462,6 +544,60 @@ describe('formatStaleApplied', () => {
         '  vue  pins 3.5.43: on 4 copies now, 0 before\n' +
         '  eslint-plugin-react-hooks › zod  pins 4.6.7: on 2 copies now, 1 before\n' +
         "If that's not what you want, bump or delete those pins in package.json.\n"
+    );
+  });
+});
+
+describe('formatSummary — a removed held pin', () => {
+  it('names the key it sat under', () => {
+    assert.equal(
+      formatSummary({ removed: [{ name: 'brace-expansion', parent: 'minimatch@9.0.9' }] }),
+      'overrides\n  minimatch@9.0.9 › brace-expansion  removed\n'
+    );
+  });
+});
+
+describe('formatInstallCheck — pins that matched nothing', () => {
+  it('names them and says how to fix them', () => {
+    const out = formatInstallCheck({
+      notLanded: [],
+      unmatched: [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }],
+      stale: [],
+      stillVulnerable: [{ name: 'qs', versions: ['6.16.0'], copies: [], reason: 'unpatched', firstPatched: null }],
+    });
+
+    assert.equal(
+      out,
+      'Matched nothing: no installed package is at the version these keys name, so these pins do nothing.\n' +
+        '  co-body@6.2.0 › qs  pins 6.17.1\n' +
+        'Re-key it to the version installed now, or delete it.\n' +
+        '\n' +
+        'Also still vulnerable:\n' +
+        '  qs 6.16.0 (no patched version)\n'
+    );
+  });
+});
+
+// The result document's one-line route per pin: the advice formatInstallCheck
+// gives, worded by the release that ran.
+describe('installRouteText', () => {
+  const reinstall = 'rm -rf node_modules package-lock.json && npm install';
+
+  it('deletes an in-range pin and updates, on any release', () => {
+    assert.equal(installRouteText({ name: 'qs', inRange: true }, '11.13.0'), 'delete the pin from package.json, then run npm update qs');
+  });
+
+  it('words a pin outside its range by what the release does', () => {
+    const gap = { name: 'minimatch', inRange: false };
+
+    assert.equal(installRouteText(gap, '11.13.0'), `npm 11.13.0's npm update doesn't apply this pin; only a full reinstall does: ${reinstall}`);
+    assert.equal(
+      installRouteText(gap, '11.19.1'),
+      `run npm update minimatch; if the lockfile still has the older version, only a full reinstall applies it: ${reinstall}`
+    );
+    assert.equal(
+      installRouteText(gap, null),
+      `try npm update minimatch; if the lockfile still has the older version, only a full reinstall applies it: ${reinstall}`
     );
   });
 });

@@ -16,7 +16,12 @@ import {
   scopedOverrideSelection,
   crossedDependents,
   narrowerKey,
+  movedCopies,
+  noPinRoute,
+  pinBlockedReason,
 } from '../../src/override-select.js';
+import { pinBlockedNote } from '../../src/components/Row.js';
+import { INFO } from '../../src/icons.js';
 import { instanceFixture, vulnFixture } from '../typed-fixtures.mjs';
 import { FIXTURES_DIR, readJson, stageFixture, auditFixture } from '../fixture-helpers.mjs';
 import { present } from '../narrow.mjs';
@@ -274,5 +279,127 @@ describe('global-pin-moves-safe-copies fixture', () => {
     assert.deepEqual(crossed.map((i) => `${i.parentName}@${i.parentVersion}`), ['glob@7.2.3', 'glob@11.1.0']);
     assert.deepEqual(alreadySafe.map((i) => `${i.parentName}@${i.parentVersion}`), ['glob@7.2.3']);
     assert.equal(narrowerKey('minimatch', vuln, /** @type {string} */ (version)), 'minimatch@>=7');
+  });
+});
+
+// Agent mode's `moves`: every copy a global pin governs, not only the ones it
+// takes past their major.
+describe('movedCopies', () => {
+  /**
+   * @param {string} parentPath
+   * @param {string} declaredRange
+   * @param {string | null} installedVersion
+   * @param {boolean} vulnerable
+   */
+  const dep = (parentPath, declaredRange, installedVersion, vulnerable) =>
+    instanceFixture({ parentPath, parentName: parentPath.split('/').pop(), declaredRange, installedVersion, vulnerable });
+  /**
+   * @param {ReturnType<typeof dep>[]} instances
+   * @param {string} version
+   */
+  const moves = (instances, version) =>
+    movedCopies(vulnFixture({ instances }), version).map(({ instance, alreadySafe, crossesMajor, lowers }) => ({
+      path: instance.parentPath,
+      alreadySafe,
+      crossesMajor,
+      lowers,
+    }));
+
+  it('marks a safe copy it takes past its major, a vulnerable one within, and one it lowers', () => {
+    const result = moves(
+      [
+        dep('node_modules/glob', '^3.1.1', '3.1.5', false),
+        dep('node_modules/a', '^10.1.1', '10.2.6', true),
+        dep('node_modules/b', '>=10', '12.0.0', false),
+      ],
+      '10.2.7'
+    );
+
+    assert.deepEqual(result, [
+      { path: 'node_modules/glob', alreadySafe: true, crossesMajor: true, lowers: false },
+      { path: 'node_modules/a', alreadySafe: false, crossesMajor: false, lowers: false },
+      { path: 'node_modules/b', alreadySafe: true, crossesMajor: false, lowers: true },
+    ]);
+  });
+
+  it("leaves out the root's own edge, which `o` bumps instead", () => {
+    assert.deepEqual(moves([dep('', '^1.0.0', '1.0.0', true)], '2.0.0'), []);
+  });
+
+  // The writer only bumps a root dependency's range, so the transitive copies
+  // stay where they are: listing them, or a narrower key to spare them, would
+  // describe a pin that's never written (measured on npm 11.13.0).
+  it('moves no other copy when the root depends on the package, and offers no narrower key', () => {
+    const instances = [dep('', '~2.0.2', '2.0.2', true), dep('node_modules/minimatch', '^1.1.7', '1.1.16', false)];
+    const vuln = vulnFixture({ instances, advisories: [{ vulnerable_versions: '>=2.0.0 <2.0.3' }] });
+
+    assert.deepEqual(moves(instances, '2.1.2'), []);
+    assert.deepEqual(crossedDependents(vuln, '2.1.2'), { crossed: [], alreadySafe: [] });
+  });
+
+  it('agrees with crossedDependents on the copies past their major', () => {
+    const instances = [dep('node_modules/glob', '^3.1.1', '3.1.5', false), dep('node_modules/a', '^10.1.1', '10.2.6', true)];
+    const vuln = vulnFixture({ instances });
+
+    assert.deepEqual(
+      movedCopies(vuln, '11.0.4').filter((m) => m.crossesMajor).map((m) => m.instance),
+      crossedDependents(vuln, '11.0.4').crossed
+    );
+  });
+});
+
+// The fix that needs no pin, shared by the row hint, the blocked note and the
+// plan's `route`, so the three can't disagree.
+describe('noPinRoute', () => {
+  const refused = instanceFixture({
+    parentName: 'p',
+    vulnerable: true,
+    safeCandidates: ['2.1.7'],
+    pinRefusal: { kind: 'shadowed', by: 'minimatch@9.0.9' },
+  });
+  /** @param {Partial<import('../../src/types.js').Vuln>} fields */
+  const vuln = (fields) => vulnFixture({ pinStrategy: 'global', pinConflict: false, instances: [], ...fields });
+
+  it('offers npm update alone when every range reaches a safe version and nothing holds the package', () => {
+    assert.deepEqual(noPinRoute(vuln({ inRangeFix: true, heldBy: [] }), 'qs'), { removeOverrides: [], run: 'npm update qs' });
+  });
+
+  it("offers nothing while the user's own pin holds a package that isn't blocked", () => {
+    assert.equal(noPinRoute(vuln({ inRangeFix: true, heldBy: [{ key: 'qs', pin: '6.10.0' }] }), 'qs'), null);
+  });
+
+  it('names the pins to delete first when every pin is refused', () => {
+    const held = [{ key: 'minimatch@9.0.9', pin: '2.1.4' }];
+    const blocked = vuln({ pinStrategy: 'scoped', instances: [refused], inRangeFix: true, heldBy: held });
+
+    assert.deepEqual(noPinRoute(blocked, 'brace-expansion'), { removeOverrides: held, run: 'npm update brace-expansion' });
+  });
+
+  it("offers nothing without an in-range fix, when overrides can't be judged, or on a cross-workspace conflict", () => {
+    assert.equal(noPinRoute(vuln({ inRangeFix: false, heldBy: [] }), 'qs'), null);
+    assert.equal(noPinRoute(vuln({ inRangeFix: true, heldBy: null }), 'qs'), null);
+    assert.equal(noPinRoute(vuln({ inRangeFix: true, heldBy: [], pinConflict: true }), 'qs'), null);
+  });
+});
+
+describe('pinBlockedReason', () => {
+  it("is the blocked row's note without its icon", () => {
+    const v = vulnFixture({
+      pinStrategy: 'scoped',
+      pinConflict: false,
+      inRangeFix: true,
+      heldBy: [{ key: 'minimatch@9.0.9', pin: '2.1.4' }],
+      instances: [{ parentName: 'p', vulnerable: true, safeCandidates: ['2.1.7'], pinRefusal: { kind: 'shadowed', by: 'minimatch@9.0.9' } }],
+    });
+
+    assert.equal(
+      pinBlockedReason(v, 'brace-expansion'),
+      'your override "minimatch@9.0.9" pins brace-expansion to 2.1.4 — remove that pin, then run npm update brace-expansion'
+    );
+    assert.equal(pinBlockedNote(v, 'brace-expansion'), `${INFO} ${pinBlockedReason(v, 'brace-expansion')}`);
+  });
+
+  it('is null when nothing blocks the pin', () => {
+    assert.equal(pinBlockedReason(vulnFixture({ pinStrategy: 'global', pinConflict: false, instances: [] }), 'qs'), null);
   });
 });

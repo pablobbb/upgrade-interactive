@@ -6,6 +6,8 @@
 //   4. package.json "upgrade-interactive" config boolean
 //   5. default -> true
 
+/** @import { CliArgs } from './types.js' */
+
 /**
  * @typedef {{ onFlag: string, offFlag: string, envVar: string, configKey: string }} ToggleSpec
  * @typedef {{ args: string[], env: Record<string, string | undefined>, config?: Record<string, unknown> | null }} ToggleSources
@@ -51,6 +53,85 @@ export function resolveToggles({ args, env, config }) {
   }
   // Every key of TOGGLES was just filled in.
   return /** @type {Record<ToggleName, boolean>} */ (out);
+}
+
+// Every option that takes no value. The toggles' flags come from TOGGLES.
+const BARE_OPTIONS = new Set([
+  ...Object.values(TOGGLES).flatMap((spec) => [spec.onFlag, spec.offFlag]),
+  '--no-workspaces',
+  '--json',
+  '--dry-run',
+  '-h',
+  '--help',
+  '-v',
+  '--version',
+]);
+
+/**
+ * Check the whole command line and say what to run. Strict, because nothing else
+ * would catch a typo: `--apply plan.json --dryrun` would really write. Throws on
+ * an unknown option, a stray argument, an option missing its value, `--apply`
+ * given twice, and the combinations that contradict each other. `-h` wins over
+ * all of it.
+ *
+ * @param {string[]} args
+ * @returns {CliArgs}
+ */
+export function parseCliArgs(args) {
+  // Asking for help is never an error, whatever else is on the line.
+  if (args.includes('-h') || args.includes('--help')) return { command: 'help', applyFile: null, dryRun: false, json: false };
+  /** @type {string | null} */
+  let applyFile = null;
+  let scoped = false;
+  /** @param {string} file */
+  const setApplyFile = (file) => {
+    // Two plans can't both apply, and keeping the last one would hide the slip.
+    if (applyFile !== null) throw new Error('--apply was given twice; pass one plan');
+    if (file === '') throw new Error('--apply needs a plan file, or - for stdin');
+    applyFile = file;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (BARE_OPTIONS.has(a)) continue;
+    if (a === '-w' || a === '--workspace') {
+      const val = args[i + 1];
+      // An empty value is a variable that wasn't set (`-w "$WS"`): refused, or the
+      // run would quietly cover every workspace.
+      if (val === undefined || val === '' || val.startsWith('-')) throw new Error(`${a} needs a workspace name or path`);
+      scoped = true;
+      i++;
+    } else if (a.startsWith('--workspace=') || a.startsWith('-w=')) {
+      if (a.slice(a.indexOf('=') + 1) === '') throw new Error(`${a.slice(0, a.indexOf('='))} needs a workspace name or path`);
+      scoped = true;
+    } else if (a === '--apply') {
+      const val = args[i + 1];
+      // A lone "-" reads the plan from stdin.
+      if (val === undefined || (val.startsWith('-') && val !== '-')) throw new Error('--apply needs a plan file, or - for stdin');
+      setApplyFile(val);
+      i++;
+    } else if (a.startsWith('--apply=')) {
+      setApplyFile(a.slice('--apply='.length));
+    } else if (a.startsWith('-')) {
+      throw new Error(`Unknown option: ${a}`);
+    } else {
+      throw new Error(`Unexpected argument: ${a}`);
+    }
+  }
+
+  const has = (/** @type {string[]} */ ...flags) => flags.some((f) => args.includes(f));
+  const json = has('--json');
+  const dryRun = has('--dry-run');
+  if (dryRun && applyFile === null) throw new Error('--dry-run needs --apply');
+  if (applyFile !== null) {
+    const audit = TOGGLES.audit;
+    if (scoped || has('--no-workspaces', audit.onFlag, audit.offFlag)) {
+      throw new Error("--apply takes -w, --no-workspaces and --audit from the plan; leave them off");
+    }
+  }
+
+  /** @type {CliArgs['command']} */
+  const command = has('-v', '--version') ? 'version' : applyFile !== null ? 'apply' : json ? 'report' : 'tui';
+  return { command, applyFile, dryRun, json };
 }
 
 // Parse the workspace-scoping flags: `--no-workspaces` (root manifest only) and

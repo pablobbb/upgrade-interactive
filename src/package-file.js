@@ -6,9 +6,9 @@ import { overrideKeyName, overrideBucketsConflict, risksEoverride } from './over
 
 /**
  * @import {
- *   AppliedUpgrade, ApplyResult, DependencyField, DependencyMap, Descriptor, Manifest,
- *   ManifestDescriptor, OverrideSpec, PackageJson, Project, ProjectAppliedUpgrade,
- *   ProjectManifest, WorkspaceInfo, WrittenOverride,
+ *   AppliedUpgrade, ApplyResult, DependencyField, DependencyMap, Descriptor, HeldPinRemoval,
+ *   Manifest, ManifestDescriptor, OverrideSpec, Overrides, PackageJson, Project,
+ *   ProjectAppliedUpgrade, ProjectManifest, RemovedOverride, WorkspaceInfo, WrittenOverride,
  * } from './types.js'
  */
 
@@ -258,6 +258,11 @@ function writeOverrideSpec(json, name, spec, out, directField, applied, alreadyP
     if (from !== version) {
       section[name] = version;
       applied.push({ name, field, from, to: version });
+    } else {
+      // Already the pinned version (a run with the install off wrote it): the
+      // lockfile may still hold the vulnerable one, so it's installed and
+      // checked like any pin already present.
+      notePresent({ name, to: version });
     }
     return true;
   };
@@ -447,16 +452,23 @@ function assertParentKeysApply(json, appliedOverrides) {
  * which nests each pin under its parent so different dependents can keep
  * different versions.
  *
+ * A removal is a top-level override name (the audit's unused overrides), or a
+ * pin the user's overrides hold a package with (`HeldPinRemoval`): a top-level
+ * pin, a "." slot, or a child under a parent key. A held pin is deleted only when
+ * its value still matches, and its key goes once nothing is left under it.
+ *
  * Returns { applied: {name,field,from,to}[], overrides: {name,to,parent?}[],
- * removed: {name}[] }.
+ * removed: {name,parent?}[] }. With `write: false` it does everything, the
+ * checks included, except write the file.
  *
  * @param {Manifest} manifest
  * @param {Map<string, string>} selections
  * @param {Record<string, OverrideSpec | null>} [overrides]  a null spec writes nothing
- * @param {string[]} [removals]
+ * @param {(string | HeldPinRemoval)[]} [removals]
+ * @param {{ write?: boolean }} [options]
  * @returns {Promise<ApplyResult>}
  */
-export async function applyUpgrades(manifest, selections, overrides = {}, removals = []) {
+export async function applyUpgrades(manifest, selections, overrides = {}, removals = [], { write = true } = {}) {
   /** @type {AppliedUpgrade[]} */
   const applied = [];
 
@@ -498,7 +510,7 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
     writeOverrideSpec(manifest.json, name, spec, appliedOverrides, directField, applied, alreadyPresent);
   }
 
-  /** @type {{ name: string }[]} */
+  /** @type {RemovedOverride[]} */
   const removed = [];
   if (removals && removals.length > 0 && manifest.json.overrides && typeof manifest.json.overrides === 'object') {
     // A removal drops a *top-level* override entry (the only kind the audit
@@ -506,9 +518,24 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
     // pin under that key, so an accepted addition isn't clobbered by a
     // co-staged "drop unused override" for the same name. A scoped addition
     // nested under a parent touches a different key, so it does NOT shield the
-    // top-level removal.
-    const addedTopLevel = new Set(appliedOverrides.filter((o) => !o.parent).map((o) => o.name));
-    for (const name of removals) {
+    // top-level removal. A chosen pin already in the file counts as written: it
+    // was chosen because the lockfile doesn't have it yet, which is also what
+    // can make the audit call the same override unused.
+    const chosen = [...appliedOverrides, ...alreadyPresent];
+    const addedTopLevel = new Set(chosen.filter((o) => !o.parent).map((o) => o.name));
+    for (const removal of removals) {
+      if (typeof removal !== 'string') {
+        // A held pin this run rewrote is the run's own now: the write wins.
+        const rewritten = chosen.some((o) => (o.parent ?? o.name) === removal.key && o.name === removal.name);
+        if (!rewritten && removeHeldPin(manifest.json.overrides, removal)) {
+          // A pin under its own key, qualified or not ("foo", "foo@^1"), is a
+          // top-level override: name the key. Anything else sits under a parent.
+          const self = overrideKeyName(removal.key) === removal.name;
+          removed.push(self ? { name: removal.key } : { name: removal.name, parent: removal.key });
+        }
+        continue;
+      }
+      const name = removal;
       if (addedTopLevel.has(name)) continue;
       const current = manifest.json.overrides[name];
       if (current == null) continue;
@@ -545,12 +572,41 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
   assertParentKeysApply(manifest.json, appliedOverrides);
   assertOverridesLanded(manifest.json, appliedOverrides);
 
-  const lf = JSON.stringify(manifest.json, null, manifest.indent) + (manifest.trailingNewline ? '\n' : '');
-  // JSON.stringify escapes newlines inside strings, so every '\n' here is a line ending.
-  const serialized = manifest.eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
-  await writeFile(manifest.filePath, serialized, 'utf8');
+  if (write) {
+    const lf = JSON.stringify(manifest.json, null, manifest.indent) + (manifest.trailingNewline ? '\n' : '');
+    // JSON.stringify escapes newlines inside strings, so every '\n' here is a line ending.
+    const serialized = manifest.eol === '\r\n' ? lf.replace(/\n/g, '\r\n') : lf;
+    await writeFile(manifest.filePath, serialized, 'utf8');
+  }
 
   return { applied, overrides: appliedOverrides, removed, alreadyPresent };
+}
+
+// Delete one held pin (see `unsafePinsOf` in vulnerabilities.js for the shapes):
+// the key itself when it's a string pin of the package, its "." slot, or the child
+// naming the package under a parent key. Only while the value is still `pin`, so a
+// stale request never deletes a different pin. A key left empty goes too. Returns
+// whether anything was deleted.
+/**
+ * @param {Overrides} overrides
+ * @param {HeldPinRemoval} removal
+ */
+function removeHeldPin(overrides, { key, name, pin }) {
+  const value = overrides[key];
+  const self = overrideKeyName(key) === name;
+  if (typeof value === 'string') {
+    if (!self || value !== pin) return false;
+    delete overrides[key];
+    return true;
+  }
+  if (!value || typeof value !== 'object') return false;
+  const slot = self && value['.'] === pin
+    ? '.'
+    : Object.keys(value).find((child) => child !== '.' && overrideKeyName(child) === name && value[child] === pin);
+  if (slot === undefined) return false;
+  delete value[slot];
+  if (Object.keys(value).length === 0) delete overrides[key];
+  return true;
 }
 
 /**
@@ -578,10 +634,11 @@ export async function applyUpgrades(manifest, selections, overrides = {}, remova
  * @param {Project} project
  * @param {Map<string, string>} selections
  * @param {Record<string, OverrideSpec | null>} [overrides]  a null spec writes nothing
- * @param {string[]} [removals]
+ * @param {(string | HeldPinRemoval)[]} [removals]
+ * @param {{ write?: boolean }} [options]  `write: false` checks everything and writes nothing
  * @returns {Promise<ApplyResult<ProjectAppliedUpgrade>>}
  */
-export async function applyProject(project, selections, overrides = {}, removals = []) {
+export async function applyProject(project, selections, overrides = {}, removals = [], options = {}) {
   // Route each id-keyed selection to its owning manifest, re-keyed by the
   // "<field> <name>" slot the per-file writer addresses. Keying by bare name
   // would fan one row's selection out to both fields when a package is declared
@@ -600,7 +657,7 @@ export async function applyProject(project, selections, overrides = {}, removals
   const applied = [];
   /** @type {WrittenOverride[]} */
   const appliedOverrides = [];
-  /** @type {{ name: string }[]} */
+  /** @type {RemovedOverride[]} */
   const removed = [];
   /** @type {WrittenOverride[]} */
   const alreadyPresent = [];
@@ -611,7 +668,7 @@ export async function applyProject(project, selections, overrides = {}, removals
     // removals only ever touch the root), so skip its no-op write entirely.
     if (!isRoot && slotMap.size === 0) continue;
 
-    const res = await applyUpgrades(manifest, slotMap, isRoot ? overrides : {}, isRoot ? removals : []);
+    const res = await applyUpgrades(manifest, slotMap, isRoot ? overrides : {}, isRoot ? removals : [], options);
     // `relPath` rides along so the summary can label a workspace that declares
     // no `name` — npm allows that and infers the name from the directory.
     for (const a of res.applied) {

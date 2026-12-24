@@ -5,9 +5,9 @@ import {
   WARN, CHECK, INFO, CURSOR, MARKER_ON, MARKER_OFF, WORKSPACE_BAR, CHILD, BECOMES, SEPARATOR,
 } from '../icons.js';
 import { SEVERITY } from '../vulnerabilities.js';
-import { isPinBlocked, pinRefusalText, crossedDependents } from '../override-select.js';
+import { crossedDependents, noPinRoute, pinBlockedReason } from '../override-select.js';
 
-/** @import { HeldPin, OverrideSpec, PinInstance, RemovableOverride, Span, Suggestion, Vuln } from '../types.js' */
+/** @import { OverrideSpec, RemovableOverride, Span, Suggestion, Vuln } from '../types.js' */
 
 const e = React.createElement;
 
@@ -70,65 +70,20 @@ export function overrideLabel(spec, vuln) {
   return null;
 }
 
-// "a", "a and b", "a, b and c".
-/** @param {string[]} items */
-function listText(items) {
-  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
-}
-
-// `your overrides "minimatch@9.0.9" and "minimatch@5.1.9" pin brace-expansion to 2.1.4`
-/**
- * @param {HeldPin[]} held
- * @param {string} name
- */
-function heldText(held, name) {
-  const keys = listText([...new Set(held.map((h) => `"${h.key}"`))]);
-  const pins = listText([...new Set(held.map((h) => h.pin))]);
-  return held.length > 1 ? `your overrides ${keys} pin ${name} to ${pins}` : `your override ${keys} pins ${name} to ${pins}`;
-}
-
-// Why `o` is refused on a flagged row, or null when it isn't. Either two
-// manifests in the project declare different ranges for this package and npm
-// honors `overrides` only at the root, so no single entry can fix both —
-// upgrading each workspace's own row is the way out — or npm would ignore or
-// reject every fixable pin.
-//
-// In the second case, a fix inside every dependent's declared range needs no
-// pin: `npm update <name>` lands it once no override of the user's holds the
-// package back. With those pins left in place `npm update` moves nothing, and
-// without `npm update` npm keeps the locked version (both measured on npm
-// 10.9.9 and 11.13.0, test/fixtures/held-by-scoped-pins). So the note gives
-// both steps, and leads with the user's overrides when there are any, since they
-// are the real cause.
+// Why `o` is refused on a flagged row (`pinBlockedReason`), with the row's icon,
+// or null when it isn't.
 /**
  * @param {Vuln | null | undefined} vuln
  * @param {string} name
  */
 export function pinBlockedNote(vuln, name) {
-  if (!vuln || !isPinBlocked(vuln)) return null;
-  if (!vuln.pinConflict) {
-    const held = vuln.heldBy || [];
-    // Blocked without a conflict means some instance's pin was refused.
-    const refused = /** @type {PinInstance} */ ((vuln.instances || []).find((i) => i.pinRefusal));
-    const lead = held.length > 0 ? heldText(held, name) : pinRefusalText(refused.pinRefusal);
-    const route = vuln.inRangeFix && vuln.heldBy != null;
-    if (!route) return `${INFO} ${lead} — edit overrides by hand`;
-    if (held.length === 0) return `${INFO} ${lead} — run npm update ${name} instead`;
-    return `${INFO} ${lead} — remove ${held.length > 1 ? 'those pins' : 'that pin'}, then run npm update ${name}`;
-  }
-  const conflicted = (vuln.instances || []).find((i) => i.conflict);
-  const ranges = conflicted && conflicted.conflictRanges ? conflicted.conflictRanges.join(' vs ') : null;
-  const detail = ranges ? ` (${ranges})` : '';
-  return `${INFO} workspaces declare different ranges${detail} — upgrade each row instead`;
+  const reason = pinBlockedReason(vuln, name);
+  return reason ? `${INFO} ${reason}` : null;
 }
 
 // The hint under a flagged row in the override section, before anything is
-// staged: why `o` can't help, or the key to press. When every dependent's newest
-// in-range version is already safe, it also gives the route that needs no pin.
-// In the 2026-11-04 field report, 7 of the 12 pins a run wrote needed no
-// override, and the next run called 4 of them unneeded (F4). Left out while the
-// user's own override holds the package, since `npm update` honours it there, or
-// when that can't be judged.
+// staged: why `o` can't help, or the key to press, plus the route that needs no
+// pin when there is one (`noPinRoute`).
 /**
  * @param {Vuln} vuln
  * @param {string} name
@@ -136,8 +91,8 @@ export function pinBlockedNote(vuln, name) {
 export function vulnRowHint(vuln, name) {
   const blocked = pinBlockedNote(vuln, name);
   if (blocked) return blocked;
-  const noPin = vuln.inRangeFix && Array.isArray(vuln.heldBy) && vuln.heldBy.length === 0;
-  return noPin ? `press o to override, or run npm update ${name} (no pin needed)` : 'press o to override';
+  const route = noPinRoute(vuln, name);
+  return route ? `press o to override, or run ${route.run} (no pin needed)` : 'press o to override';
 }
 
 // The warning icon + severity + CVE link + affected/fixed-in summary shown on a flagged

@@ -587,6 +587,19 @@ describe('applyUpgrades', () => {
     assert.equal(res.removed.length, 0);
   });
 
+  // With a stale lockfile, the audit can call an override unused (nothing
+  // installed uses it yet) and offer the same pin as a fix.
+  it('lets a chosen pin that is already in the file win over a removal of it', async () => {
+    const dir = await project({ 'package.json': pkg({ overrides: { minimist: '1.2.6' } }) });
+    const m = await loadManifest(dir);
+
+    const res = await applyUpgrades(m, new Map(), { minimist: '1.2.6' }, ['minimist']);
+
+    assert.deepEqual((await readJson(dir)).overrides, { minimist: '1.2.6' });
+    assert.deepEqual(res.alreadyPresent, [{ name: 'minimist', to: '1.2.6' }]);
+    assert.deepEqual(res.removed, []);
+  });
+
   it('still removes a top-level override when the same-name addition is scoped under a parent', async () => {
     // The scoped addition writes `pkg-a › dep1`, a different key than the
     // top-level `dep1` pin the removal targets — so the removal must still run,
@@ -1148,5 +1161,125 @@ describe('applyUpgrades — overrides already present', () => {
     assert.deepEqual(res.overrides, [{ name: 'undici', to: '7.29.0' }]);
     assert.deepEqual(res.alreadyPresent, []);
     assert.deepEqual((await readJson(dir)).overrides, { undici: '7.29.0' });
+  });
+});
+
+describe('applyUpgrades — write: false', () => {
+  it('returns the same result and leaves the file untouched', async () => {
+    const original = pkg({ dependencies: { chalk: '^4.0.0' }, overrides: { minimist: '1.2.5' } });
+    const dir = await project({ 'package.json': original });
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map([['chalk', '^5.0.0']]), { qs: '6.14.1' }, ['minimist'], { write: false });
+
+    assert.deepEqual(res.applied, [{ name: 'chalk', field: 'dependencies', from: '^4.0.0', to: '^5.0.0' }]);
+    assert.deepEqual(res.overrides, [{ name: 'qs', to: '6.14.1' }]);
+    assert.deepEqual(res.removed, [{ name: 'minimist' }]);
+    assert.equal(await readRaw(dir), original);
+  });
+
+  it('still refuses a layout npm would ignore', async () => {
+    const original = pkg({ dependencies: {}, overrides: { vite: { picomatch: '4.0.5' } } });
+    const dir = await project({ 'package.json': original });
+    /** @type {OverrideSpec} */
+    const spec = { scoped: [{ parentName: 'vite', parentVersion: '5.0.0', version: '4.0.6', parentSelector: 'vite@5.0.0' }] };
+
+    await assert.rejects(applyUpgrades(await loadManifest(dir), new Map(), { picomatch: spec }, [], { write: false }), /side by side/);
+    assert.equal(await readRaw(dir), original);
+  });
+});
+
+describe('applyUpgrades — removing a held pin', () => {
+  it('deletes the child under a scoped key and keeps its siblings', async () => {
+    const dir = await project({
+      'package.json': pkg({ overrides: { 'minimatch@9.0.9': { 'brace-expansion': '2.1.4', other: '1.0.0' } } }),
+    });
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map(), {}, [
+      { key: 'minimatch@9.0.9', name: 'brace-expansion', pin: '2.1.4' },
+    ]);
+
+    assert.deepEqual(res.removed, [{ name: 'brace-expansion', parent: 'minimatch@9.0.9' }]);
+    assert.deepEqual((await readJson(dir)).overrides, { 'minimatch@9.0.9': { other: '1.0.0' } });
+  });
+
+  it('deletes the key once nothing is left under it, and the block once empty', async () => {
+    const dir = await project({ 'package.json': pkg({ overrides: { 'minimatch@9.0.9': { 'brace-expansion': '2.1.4' } } }) });
+
+    await applyUpgrades(await loadManifest(dir), new Map(), {}, [{ key: 'minimatch@9.0.9', name: 'brace-expansion', pin: '2.1.4' }]);
+
+    assert.equal((await readJson(dir)).overrides, undefined);
+  });
+
+  it('deletes a top-level pin and a "." slot', async () => {
+    const dir = await project({ 'package.json': pkg({ overrides: { qs: '6.10.0', vite: { '.': '5.0.0', picomatch: '4.0.5' } } }) });
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map(), {}, [
+      { key: 'qs', name: 'qs', pin: '6.10.0' },
+      { key: 'vite', name: 'vite', pin: '5.0.0' },
+    ]);
+
+    assert.deepEqual(res.removed, [{ name: 'qs' }, { name: 'vite' }]);
+    assert.deepEqual((await readJson(dir)).overrides, { vite: { picomatch: '4.0.5' } });
+  });
+
+  // A qualified key is still the package's own: the removal is top-level, named
+  // by its key, not a child "foo@^1 › foo".
+  it('names a pin removed from a qualified key of its own by that key', async () => {
+    const dir = await project({ 'package.json': pkg({ overrides: { 'qs@^6': '6.10.0', other: '1.0.0' } }) });
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map(), {}, [{ key: 'qs@^6', name: 'qs', pin: '6.10.0' }]);
+
+    assert.deepEqual(res.removed, [{ name: 'qs@^6' }]);
+    assert.deepEqual((await readJson(dir)).overrides, { other: '1.0.0' });
+  });
+
+  it('leaves a pin whose value changed since it was listed', async () => {
+    const original = pkg({ overrides: { 'minimatch@9.0.9': { 'brace-expansion': '2.1.7' } } });
+    const dir = await project({ 'package.json': original });
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map(), {}, [
+      { key: 'minimatch@9.0.9', name: 'brace-expansion', pin: '2.1.4' },
+    ]);
+
+    assert.deepEqual(res.removed, []);
+    assert.equal(await readRaw(dir), original);
+  });
+
+  // A scoped pin and a held-pin removal under one key, in both orders: staged
+  // together (the pin keeps the key alive), and the removal first (it empties and
+  // deletes the key, and the pin then creates it again).
+  for (const order of ['together', 'removal first']) {
+    it(`keeps a scoped pin under the same key (${order})`, async () => {
+      const dir = await project({
+        'package.json': pkg({ dependencies: {}, overrides: { 'minimatch@9.0.9': { 'brace-expansion': '2.1.4' } } }),
+      });
+      /** @type {Record<string, OverrideSpec>} */
+      const pin = { picomatch: { scoped: [{ parentName: 'minimatch', parentVersion: '9.0.9', version: '4.0.5', parentSelector: 'minimatch@9.0.9' }] } };
+      const removal = { key: 'minimatch@9.0.9', name: 'brace-expansion', pin: '2.1.4' };
+
+      if (order === 'together') {
+        const res = await applyUpgrades(await loadManifest(dir), new Map(), pin, [removal]);
+        assert.deepEqual(res.removed, [{ name: 'brace-expansion', parent: 'minimatch@9.0.9' }]);
+      } else {
+        const res = await applyUpgrades(await loadManifest(dir), new Map(), {}, [removal]);
+        assert.deepEqual(res.removed, [{ name: 'brace-expansion', parent: 'minimatch@9.0.9' }]);
+        await applyUpgrades(await loadManifest(dir), new Map(), pin);
+      }
+
+      assert.deepEqual((await readJson(dir)).overrides, { 'minimatch@9.0.9': { picomatch: '4.0.5' } });
+    });
+  }
+
+  it('skips a held pin this run rewrote: the write wins', async () => {
+    const dir = await project({ 'package.json': pkg({ dependencies: {}, overrides: { 'minimatch@9.0.9': { 'brace-expansion': '2.1.4' } } }) });
+    /** @type {Record<string, OverrideSpec>} */
+    const pin = { 'brace-expansion': { scoped: [{ parentName: 'minimatch', parentVersion: '9.0.9', version: '2.1.7', parentSelector: 'minimatch@9.0.9' }] } };
+
+    const res = await applyUpgrades(await loadManifest(dir), new Map(), pin, [
+      { key: 'minimatch@9.0.9', name: 'brace-expansion', pin: '2.1.4' },
+    ]);
+
+    assert.deepEqual(res.removed, []);
+    assert.deepEqual((await readJson(dir)).overrides, { 'minimatch@9.0.9': { 'brace-expansion': '2.1.7' } });
   });
 });

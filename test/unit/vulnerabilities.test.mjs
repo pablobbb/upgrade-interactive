@@ -7,8 +7,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { computeVulnerabilities, checkInstall, staleOverrides, staleOverridesApplied } from '../../src/vulnerabilities.js';
-import { defaultOverrideSelection, isPinBlocked } from '../../src/override-select.js';
+import { computeVulnerabilities, checkInstall, staleOverrides, staleOverridesApplied, toSeverity } from '../../src/vulnerabilities.js';
+import { defaultOverrideSelection, isPinBlocked, pinBlockedReason } from '../../src/override-select.js';
 import { vulnFixture } from '../typed-fixtures.mjs';
 import { present } from '../narrow.mjs';
 
@@ -1163,7 +1163,40 @@ describe('checkInstall', () => {
   });
 
   it('returns empty lists without a lockfile', () => {
-    assert.deepEqual(checkInstall(null, overrides, pins, null), { notLanded: [], stale: [], stillVulnerable: [] });
+    assert.deepEqual(checkInstall(null, overrides, pins, null), { notLanded: [], unmatched: [], stale: [], stillVulnerable: [] });
+  });
+
+  // A pin keyed to a parent version the same run upgraded away pins nothing, and
+  // no edge exists for `unappliedOverrides` to compare.
+  describe('a pin under a parent@version key no installed parent matches', () => {
+    /** @param {string} coBody */
+    const upgraded = (coBody) => /** @type {LockPackages} */ ({
+      '': { dependencies: { 'co-body': coBody } },
+      'node_modules/co-body': { version: coBody, dependencies: { qs: '^6.5.2' } },
+      'node_modules/qs': { version: '6.17.1' },
+    });
+
+    it('is reported as unmatched', () => {
+      const pin = { name: 'qs', to: '6.17.1', parent: 'co-body@6.2.0' };
+      const { unmatched, notLanded } = checkInstall(upgraded('6.3.0'), { 'co-body@6.2.0': { qs: '6.17.1' } }, [pin], null);
+
+      assert.deepEqual(unmatched, [{ name: 'qs', parent: 'co-body@6.2.0', pin: '6.17.1' }]);
+      assert.deepEqual(notLanded, []);
+    });
+
+    it('is quiet when a parent at that version, or in that range, still declares the package', () => {
+      const exact = { name: 'qs', to: '6.17.1', parent: 'co-body@6.2.0' };
+      const range = { name: 'qs', to: '6.17.1', parent: 'co-body@^6.0.0' };
+
+      assert.deepEqual(checkInstall(upgraded('6.2.0'), { 'co-body@6.2.0': { qs: '6.17.1' } }, [exact], null).unmatched, []);
+      assert.deepEqual(checkInstall(upgraded('6.3.0'), { 'co-body@^6.0.0': { qs: '6.17.1' } }, [range], null).unmatched, []);
+    });
+
+    it('leaves a bare parent key alone', () => {
+      const pin = { name: 'qs', to: '6.17.1', parent: 'co-body' };
+
+      assert.deepEqual(checkInstall(upgraded('6.3.0'), { 'co-body': { qs: '6.17.1' } }, [pin], null).unmatched, []);
+    });
   });
 });
 
@@ -1242,5 +1275,63 @@ describe('staleOverrides and staleOverridesApplied', () => {
     const before = tree();
 
     assert.deepEqual(staleOverridesApplied(staleOverrides(before, overrides, pins), before, tree()), []);
+  });
+});
+
+// npm 11.13.0 rejects an override of a package the root lists in
+// optionalDependencies or peerDependencies, as for dependencies, but the writer
+// only bumps dependencies and devDependencies in place.
+describe('computeVulnerabilities — a root optional or peer dependency', () => {
+  /** @param {Record<string, any>} root */
+  async function minimistUnder(root) {
+    const installed = {
+      versions: new Map([['minimist', new Set(['1.2.0'])]]),
+      packages: { '': root, 'node_modules/minimist': { version: '1.2.0' } },
+    };
+    const registry = stubRegistry({
+      meta: { minimist: { versions: ['1.2.0', '1.2.6'], distTags: {} } },
+      advisories: { minimist: [advisory({ vulnerable_versions: '<1.2.6', severity: 'critical' })] },
+    });
+    const { vulns } = await computeVulnerabilities({ installed }, registry);
+    return present(vulns.get('minimist'));
+  }
+
+  for (const field of ['optionalDependencies', 'peerDependencies']) {
+    it(`refuses the pin when the root lists it only in ${field}`, async () => {
+      const v = await minimistUnder({ [field]: { minimist: '1.2.0' } });
+
+      assert.equal(isPinBlocked(v), true);
+      assert.equal(defaultOverrideSelection(v), null);
+      assert.equal(
+        pinBlockedReason(v, 'minimist'),
+        `npm rejects an override of minimist, which your package.json lists in ${field} (1.2.0) (EOVERRIDE); edit that range by hand`
+      );
+    });
+  }
+
+  it('offers the pin when the root also lists it in dependencies, which the writer bumps', async () => {
+    const v = await minimistUnder({ dependencies: { minimist: '1.2.0' }, optionalDependencies: { minimist: '1.2.0' } });
+
+    assert.equal(isPinBlocked(v), false);
+    assert.equal(defaultOverrideSelection(v), '1.2.6');
+  });
+});
+
+// An advisory's severity comes off the network as any string.
+describe('toSeverity', () => {
+  it('reads a level whatever its case', () => {
+    assert.equal(toSeverity('critical'), 'critical');
+    assert.equal(toSeverity('Moderate'), 'moderate');
+  });
+
+  it("reads a level it doesn't know as low, and none as null", () => {
+    assert.equal(toSeverity('info'), 'low');
+    assert.equal(toSeverity(undefined), null);
+    assert.equal(toSeverity(''), null);
+    assert.equal(toSeverity(3), null);
+  });
+
+  it('never reads an Object.prototype key as a level', () => {
+    assert.equal(toSeverity('constructor'), 'low');
   });
 });

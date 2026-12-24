@@ -140,9 +140,12 @@ export interface BulkAdvisories {
   advisories: Map<string, Advisory[]>;
 }
 
+/** The colour of the first segment that changes, and every segment after it. */
+export type SpanColor = 'gray' | 'red' | 'yellow' | 'green' | 'magenta';
+
 export interface Span {
   text: string;
-  color: string | null;
+  color: SpanColor | null;
 }
 
 export interface Suggestion {
@@ -167,6 +170,8 @@ export type Severity = 'critical' | 'high' | 'moderate' | 'low';
 export type PinRefusal =
   | { kind: 'reaches'; copy: string }
   | { kind: 'eoverride'; key: string; name: string; rootSpec: string | null }
+  /** The root lists the package only in a field the tool doesn't edit. */
+  | { kind: 'field'; name: string; field: 'optionalDependencies' | 'peerDependencies'; spec: string }
   | { kind: 'shadowed'; by: string; proposed?: undefined }
   | { kind: 'shadowed'; by: string; proposed: true; key: string; name: string; version: string };
 
@@ -256,6 +261,14 @@ export interface PinNotLanded {
   inRange: boolean;
 }
 
+/** A pin under a "parent@version" key that no installed parent matches. */
+export interface PinUnmatched {
+  name: string;
+  /** The parent key it sits under. */
+  parent: string;
+  pin: string;
+}
+
 /** An override from before this run that the lockfile still doesn't reflect. */
 export interface StaleOverride {
   name: string;
@@ -283,8 +296,15 @@ export interface StillVulnerable {
 /** What an install left behind, read back from the lockfile it wrote. */
 export interface InstallCheck {
   notLanded: PinNotLanded[];
+  unmatched: PinUnmatched[];
   stale: StaleOverride[];
   stillVulnerable: StillVulnerable[];
+}
+
+/** A registry lookup: `failed` when it errored, not when the package is absent. */
+export interface PackageLookup {
+  meta: PackageMeta | null;
+  failed: boolean;
 }
 
 export interface AuditResult {
@@ -342,10 +362,21 @@ export interface WrittenOverride {
   parent?: string;
 }
 
+/** A pin the user's overrides hold a package with, to delete: a `HeldPin` plus the package it pins. */
+export interface HeldPinRemoval extends HeldPin {
+  name: string;
+}
+
+export interface RemovedOverride {
+  name: string;
+  /** The parent key it sat under; absent for a top-level entry. */
+  parent?: string;
+}
+
 export interface ApplyResult<A extends AppliedUpgrade = AppliedUpgrade> {
   applied: A[];
   overrides: WrittenOverride[];
-  removed: { name: string }[];
+  removed: RemovedOverride[];
   /** Accepted pins that were already in the manifest, so nothing was written. */
   alreadyPresent: WrittenOverride[];
 }
@@ -376,6 +407,185 @@ export type DisplayRow =
       parentName: string | null;
     };
 
+// ---- Agent mode: the plan and result documents ----------------------------
+//
+// What `--json` prints and `--apply` reads back (src/report.js, src/plan.js).
+// Fields marked EDITABLE are the only ones `--apply` acts on; the rest inform
+// the choice and are recomputed, never trusted.
+
+/** How the plan's project was loaded; `--apply` loads it the same way. */
+export interface PlanScope {
+  workspaces: boolean;
+  filter: string[];
+  audit: boolean;
+}
+
+export type PlanChoice = 'current' | 'range' | 'latest';
+
+export interface PlanPackage {
+  /** `"<path> <field> <name>"`, unique across the project. */
+  id: string;
+  /** EDITABLE. */
+  choice: PlanChoice;
+  name: string;
+  field: DependencyField;
+  workspace: string | null;
+  path: string;
+  /** The range each choice writes; null when that column isn't offered. */
+  options: { current: string; range: string | null; latest: string | null };
+  /** The pin a top-level override already holds for this name, or null. */
+  override: string | null;
+}
+
+export interface PlanAdvisory {
+  id: string;
+  /** As `toSeverity` reads the advisory's own: null when it names none. */
+  severity: Severity | null;
+  url: string | null;
+  ranges: string[];
+}
+
+/** One copy a global pin governs. */
+export interface PlanMove {
+  path: string;
+  parent: string | null;
+  declared: string;
+  installed: string | null;
+  alreadySafe: boolean;
+  crossesMajor: boolean;
+  lowers: boolean;
+}
+
+export interface PlanVersion {
+  version: string;
+  moves: PlanMove[];
+}
+
+/** A fix that needs no pin: delete the listed overrides, then run the command. */
+export interface PlanRoute {
+  removeOverrides: HeldPin[];
+  run: string;
+  /** EDITABLE: delete `removeOverrides` on apply. The command is never run. */
+  remove: boolean;
+}
+
+/** One vulnerable copy a scoped fix pins. */
+export interface PlanDependent {
+  path: string;
+  /** EDITABLE: one of `candidates`. */
+  version: string;
+  parent: string | null;
+  parentVersion: string | null;
+  installed: string | null;
+  candidates: string[];
+  advisoryRange: string | null;
+}
+
+/** A copy a scoped fix leaves alone, and why. */
+export interface PlanUntouched {
+  path: string;
+  parent: string | null;
+  installed: string | null;
+  why: string;
+}
+
+export interface PlanVulnerability {
+  name: string;
+  /** EDITABLE: write the pin `o` would stage. */
+  apply: boolean;
+  /** EDITABLE on a global fix: one of `versions`. Null otherwise. */
+  version: string | null;
+  severity: Severity;
+  advisories: PlanAdvisory[];
+  installed: string | null;
+  firstPatched: string | null;
+  inRangeFix: boolean;
+  heldBy: HeldPin[] | null;
+  route: PlanRoute | null;
+  fix: 'global' | 'scoped' | 'blocked' | 'none';
+  reason: string | null;
+  /** Global fixes: the picker's list, with every copy each version governs. */
+  versions?: PlanVersion[];
+  narrowerKey?: string | null;
+  /** Scoped fixes: the copies the fix pins, and the ones it leaves alone. */
+  dependents?: PlanDependent[];
+  untouched?: PlanUntouched[];
+}
+
+export interface PlanUnusedOverride {
+  name: string;
+  /** EDITABLE. */
+  remove: boolean;
+  pin: string;
+  reason: RemovableOverride['reason'];
+}
+
+export interface PlanNotInEffect {
+  key: string;
+  name: string;
+  mandated: string;
+  installed: string | null;
+  parent: string | null;
+}
+
+export interface PlanDocument {
+  schema: 'upgrade-interactive/plan@1';
+  tool: string;
+  npm: string | null;
+  scope: PlanScope;
+  fingerprint: string;
+  audit: 'ok' | 'offline' | 'skipped';
+  /**
+   * Packages whose registry lookup failed: missing from `packages`, flagged with
+   * fix "none" because no version could be checked, or an override left out of
+   * `unusedOverrides` because it couldn't be judged.
+   */
+  unreachable: string[];
+  packages: PlanPackage[];
+  vulnerabilities: PlanVulnerability[];
+  unusedOverrides: PlanUnusedOverride[];
+  overridesNotInEffect: PlanNotInEffect[];
+  notes: string[];
+}
+
+/** A pin the install didn't apply, with the route that lands it. */
+export interface ResultNotLanded extends PinNotLanded {
+  route: string;
+}
+
+export interface ResultInstall {
+  /** npm's exit code; null when npm couldn't be started. */
+  code: number | null;
+  /** False when npm exited 0 but left no package-lock.json to read, so nothing below was checked. */
+  checked: boolean;
+  notLanded: ResultNotLanded[];
+  unmatched: PinUnmatched[];
+  stale: StaleOverride[];
+  stillVulnerable: StillVulnerable[];
+  /** Older overrides this install applied (workspace projects). */
+  staleApplied: StaleOverrideApplied[];
+}
+
+export type ResultDocument =
+  | {
+      schema: 'upgrade-interactive/result@1';
+      ok: true;
+      dryRun: boolean;
+      npm: string | null;
+      /** `path` is the manifest's directory from the root, as in the plan; a workspace may have no name. */
+      applied: (AppliedUpgrade & { workspace: string | null; path: string })[];
+      overrides: WrittenOverride[];
+      removed: RemovedOverride[];
+      alreadyPresent: WrittenOverride[];
+      warnings: string[];
+      /** What the result can't show, such as a dry run's limits. */
+      notes: string[];
+      /** Null after `--dry-run` or `--no-install`, or when nothing was written. */
+      install: ResultInstall | null;
+    }
+  | { schema: 'upgrade-interactive/result@1'; ok: false; error: string }
+  | { schema: 'upgrade-interactive/result@1'; ok: false; problems: string[] };
+
 // ---- Tests ----------------------------------------------------------------
 
 /**
@@ -389,3 +599,50 @@ export type DeepPartial<T> = T extends (infer U)[]
     : T extends object
       ? { [P in keyof T]?: DeepPartial<T[P]> }
       : T;
+
+// ---- Agent mode's internals, shared between modules
+
+/** What the audit is run with: the TUI's and the report's. */
+export interface AuditArgs {
+  cwd: string;
+  descriptors: Descriptor[];
+  overrides: Overrides;
+  manifestPaths: readonly string[];
+}
+
+/** The registry lookup the audit makes, for a caller that tracks failures. */
+export interface AuditDeps {
+  fetchPackageMeta?: (name: string) => Promise<PackageMeta | null>;
+}
+
+/** The network and npm calls `buildReport` makes, injectable in tests. */
+export interface ReportDeps {
+  loadSuggestions?: (descriptor: Descriptor) => Promise<Suggestion[] | null>;
+  /** Used when `loadSuggestions` isn't given. */
+  lookupPackage?: (name: string) => Promise<PackageLookup>;
+  /** Given the lookup that records failures for `unreachable`. */
+  runAudit?: (args: AuditArgs, deps: AuditDeps) => Promise<AuditResult | null | undefined>;
+  npmVersion?: (options: { cwd: string }) => Promise<string | null>;
+}
+
+/** What `buildReport` gathers; `reportToPlan` turns it into the plan. */
+export interface Report {
+  project: Project;
+  rootDir: string;
+  manifestPaths: readonly string[];
+  entries: Entry[];
+  auditResult: AuditResult | null;
+  fingerprint: string;
+  npm: string | null;
+  scope: PlanScope;
+  /** Packages whose registry lookup failed, sorted. */
+  unreachable: string[];
+}
+
+/** The command line, as `parseCliArgs` reads it. */
+export interface CliArgs {
+  command: 'tui' | 'report' | 'apply' | 'help' | 'version';
+  applyFile: string | null;
+  dryRun: boolean;
+  json: boolean;
+}

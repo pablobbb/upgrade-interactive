@@ -1,7 +1,7 @@
 import semver from 'semver';
 import { fetchPackageMeta } from './registry.js';
 
-/** @import { Descriptor, PackageMeta, Span, Suggestion } from './types.js' */
+/** @import { Descriptor, PackageMeta, Span, SpanColor, Suggestion } from './types.js' */
 
 // Same regex yarn uses to split a "simple" semver range into
 // [modifier, major, .minor, .patch, -prerelease] groups.
@@ -82,8 +82,9 @@ export function colorizeVersionDiff(from, to) {
   const matchedTo = to.match(SIMPLE_SEMVER);
   if (!matchedFrom || !matchedTo) return [{ text: to, color: null }];
 
+  /** @type {readonly SpanColor[]} */
   const SEMVER_COLORS = ['gray', 'red', 'yellow', 'green', 'magenta'];
-  /** @type {string | null} */
+  /** @type {SpanColor | null} */
   let color = null;
   /** @type {Span[]} */
   const spans = [];

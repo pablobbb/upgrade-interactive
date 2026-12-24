@@ -7,20 +7,18 @@ import { buildDisplayRows, overrideView, nextColumn, bulkColumn, listWindow, isN
 import { OverridePicker, ScopedOverridePicker, PICKER_MAX_HEIGHT } from './OverridePicker.js';
 import { fetchSuggestions } from '../semver-suggest.js';
 import { mapWithConcurrency } from '../registry.js';
-import { loadInstalledVersions } from '../lockfile.js';
-import { computeVulnerabilities } from '../vulnerabilities.js';
+import { runAudit as defaultRunAudit } from '../report.js';
 import { shouldScope, isPinBlocked } from '../override-select.js';
 import { INFO, UP, DOWN } from '../icons.js';
 
 /**
  * @import {
- *   AuditResult, Descriptor, DisplayRow, Entry, InputDescriptor, OverrideSpec, Overrides,
+ *   AuditArgs, AuditResult, Descriptor, DisplayRow, Entry, InputDescriptor, OverrideSpec, Overrides,
  *   PinInstance, StagedOverride, Suggestion, Vuln,
  * } from '../types.js'
  */
 
 /**
- * @typedef {{ cwd: string, descriptors: Descriptor[], overrides: Overrides, manifestPaths: readonly string[] }} AuditArgs
  * @typedef {AuditResult | null | undefined} AuditOutcome
  * @typedef {{ name: string, originKey: string, originLabel: string | null }
  *   & ({ mode: 'scoped', instances: PinInstance[] } | { mode: 'global', versions: string[], vuln: Vuln })} PickerState
@@ -64,15 +62,6 @@ function overrideNameOf(row) {
 /** @param {DisplayRow} row */
 function originLabelOf(row) {
   return row.kind === 'dep' ? (row.descriptor.workspace ?? 'root') : null;
-}
-
-/**
- * @param {AuditArgs} args
- * @returns {Promise<AuditResult>}
- */
-async function defaultRunAudit({ cwd, descriptors, overrides, manifestPaths }) {
-  const installed = await loadInstalledVersions(cwd);
-  return computeVulnerabilities({ descriptors, installed, overrides, manifestPaths });
 }
 
 /**

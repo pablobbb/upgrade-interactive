@@ -12,8 +12,8 @@ import { npmUpdateAppliesPins } from './npm.js';
 
 /**
  * @import {
- *   AppliedUpgrade, DependencyField, InstallCheck, InstalledCopy, Project, ProjectManifest, StaleOverrideApplied,
- *   WrittenOverride,
+ *   AppliedUpgrade, DependencyField, InstallCheck, InstalledCopy, PinNotLanded, Project, ProjectManifest,
+ *   RemovedOverride, StaleOverrideApplied, WrittenOverride,
  * } from './types.js'
  */
 
@@ -88,22 +88,38 @@ export function manifestPathsOf(project, lockfileDir) {
  * `--no-workspaces` loads a single manifest as the root, so this is silent there,
  * exactly as it is for a standalone project.
  *
+ * `keys` limits the note to the settings the run uses: agent mode has no
+ * rendering, `--json` installs nothing, and `--apply` takes its audit from the
+ * plan, so naming those would be wrong.
+ *
  * @param {{ root: ManifestConfig, manifests?: ManifestConfig[] }} project
  * @param {Record<string, boolean>} [resolved]
+ * @param {readonly string[]} [keys]  the settings to consider; every toggle by default
  */
-export function formatIgnoredConfigNote(project, resolved = {}) {
+export function formatIgnoredConfigNote(project, resolved = {}, keys) {
+  const text = ignoredConfigText(project, resolved, keys);
+  return text ? `${INFO} ${text}\n` : '';
+}
+
+/**
+ * The same note as plain text, without the icon or newline, for the plan's
+ * `notes`; '' when there's none.
+ *
+ * @param {{ root: ManifestConfig, manifests?: ManifestConfig[] }} project
+ * @param {Record<string, boolean>} [resolved]
+ * @param {readonly string[]} [keys]
+ */
+export function ignoredConfigText(project, resolved = {}, keys = Object.keys(TOGGLES)) {
   /** @type {{ relPath: string, keys: string[] }[]} */
   const ignored = [];
   for (const manifest of project.manifests || []) {
     if (manifest === project.root) continue;
     const config = manifest.json && manifest.json['upgrade-interactive'];
     if (!config || typeof config !== 'object') continue;
-    const keys = Object.keys(TOGGLES).filter(
-      (key) => typeof config[key] === 'boolean' && config[key] !== resolved[key]
-    );
-    if (keys.length === 0) continue;
+    const lost = keys.filter((key) => typeof config[key] === 'boolean' && config[key] !== resolved[key]);
+    if (lost.length === 0) continue;
     // POSIX on every platform, like every other path the tool prints.
-    ignored.push({ relPath: toPosix(manifest.relPath || ''), keys });
+    ignored.push({ relPath: toPosix(manifest.relPath || ''), keys: lost });
   }
   if (ignored.length === 0) return '';
 
@@ -114,7 +130,65 @@ export function formatIgnoredConfigNote(project, resolved = {}) {
   const list = ignored
     .map((m) => `${single ? `${m.relPath}/package.json` : m.relPath} (${m.keys.join(', ')})`)
     .join(', ');
-  return `${INFO} ignoring "upgrade-interactive" in ${list} — settings come from the root package.json\n`;
+  return `ignoring "upgrade-interactive" in ${list} — settings come from the root package.json`;
+}
+
+/**
+ * The settings agent mode's ignored-config note may name. `--json` uses only the
+ * audit setting: it renders and installs nothing. `--apply` uses only the
+ * install setting, since its audit comes from the plan, and a dry run none, since
+ * it installs nothing.
+ *
+ * @param {'report' | 'apply'} command
+ * @param {boolean} [dryRun]
+ * @returns {string[]}
+ */
+export function headlessConfigKeys(command, dryRun = false) {
+  if (command === 'report') return ['audit'];
+  return dryRun ? [] : ['install'];
+}
+
+/**
+ * The stderr note `--json` prints for packages whose registry lookup failed, or
+ * '' when every lookup worked. They're in the plan's `unreachable`: missing from
+ * `packages`, flagged with fix "none" because no version could be checked, or
+ * an override of yours left out of `unusedOverrides` because it couldn't be
+ * judged.
+ *
+ * @param {readonly string[]} names
+ */
+export function formatUnreachableNote(names) {
+  if (names.length === 0) return '';
+  return `${INFO} the registry lookup failed for ${names.join(', ')}: missing from packages, fix "none" because no version could be checked, or an override left out of unusedOverrides (unreachable); try again\n`;
+}
+
+/**
+ * What `--apply` prints when `npm install` failed (npm's `code`) or couldn't
+ * start (null). Whether package.json was written depends on the plan: one whose
+ * pins were all already present installs without writing.
+ *
+ * @param {number | null} code
+ * @param {boolean} wrote
+ */
+export function formatInstallFailure(code, wrote) {
+  const then = wrote ? ' package.json was written, so run' : ' Run';
+  return code === null
+    ? `Failed to run npm install.${then} it manually to finish updating your lockfile.\n`
+    : `npm install failed with exit code ${code}.${then} it again once the error is fixed.\n`;
+}
+
+export const STDIN_PLAN_HINT = 'Reading the plan from stdin: paste it, then press Ctrl+D (Ctrl+Z then Enter on Windows).';
+
+/**
+ * The line `--apply -` prints to stderr when stdin is a terminal, where reading
+ * it would otherwise wait silently for the end of input; '' when the plan is a
+ * file or piped in.
+ *
+ * @param {string | null} file
+ * @param {boolean | undefined} isTTY
+ */
+export function stdinPlanHint(file, isTTY) {
+  return file === '-' && isTTY ? `${STDIN_PLAN_HINT}\n` : '';
 }
 
 /**
@@ -126,7 +200,7 @@ export function formatIgnoredConfigNote(project, resolved = {}) {
  * @param {{
  *   applied?: (AppliedUpgrade & { workspace?: string | null, relPath?: string })[],
  *   overrides?: WrittenOverride[],
- *   removed?: { name: string }[],
+ *   removed?: RemovedOverride[],
  *   alreadyPresent?: WrittenOverride[],
  *   isMonorepo?: boolean,
  * }} [result]
@@ -171,7 +245,8 @@ export function formatSummary({
       out += `  ${target}  ${BECOMES} ${change.to}\n`;
     }
     for (const change of removed) {
-      out += `  ${change.name}  removed\n`;
+      const target = change.parent ? `${change.parent} ${CHILD} ${change.name}` : change.name;
+      out += `  ${target}  removed\n`;
     }
   }
 
@@ -180,7 +255,7 @@ export function formatSummary({
   // already fine", when the reason the audit flagged the package is that the
   // installed tree doesn't match the pin. Name them instead.
   if (alreadyPresent.length > 0) {
-    out += 'overrides already present (nothing written)\n';
+    out += 'pins already present (nothing written)\n';
     for (const change of alreadyPresent) {
       const target = change.parent ? `${change.parent} ${CHILD} ${change.name}` : change.name;
       out += `  ${target}  ${BECOMES} ${change.to}\n`;
@@ -205,10 +280,10 @@ export function formatSummary({
  * its range: run `npm update` where that release applies such pins, skip it where
  * it doesn't, and say "try" where it depends on the tree or wasn't measured.
  *
- * @param {InstallCheck} check
+ * @param {Omit<InstallCheck, 'unmatched'> & Partial<Pick<InstallCheck, 'unmatched'>>} check
  * @param {{ npm?: string | null }} [options]
  */
-export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm = null } = {}) {
+export function formatInstallCheck({ notLanded, unmatched = [], stale, stillVulnerable }, { npm = null } = {}) {
   /** @param {{ name: string, parent: string | null }} p */
   const target = (p) => (p.parent ? `${p.parent} ${CHILD} ${p.name}` : p.name);
   /** @param {InstalledCopy[]} copies */
@@ -287,8 +362,14 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm 
     }
   }
 
+  if (unmatched.length > 0) {
+    let s = 'Matched nothing: no installed package is at the version these keys name, so these pins do nothing.\n';
+    for (const u of unmatched) s += `  ${target(u)}  pins ${u.pin}\n`;
+    sections.push(`${s}Re-key ${unmatched.length === 1 ? 'it' : 'them'} to the version installed now, or delete ${unmatched.length === 1 ? 'it' : 'them'}.\n`);
+  }
+
   if (stillVulnerable.length > 0) {
-    let s = notLanded.length > 0 ? 'Also still vulnerable:\n' : 'Still vulnerable:\n';
+    let s = notLanded.length > 0 || unmatched.length > 0 ? 'Also still vulnerable:\n' : 'Still vulnerable:\n';
     for (const v of stillVulnerable) {
       const why =
         v.reason === 'unpatched'
@@ -301,6 +382,22 @@ export function formatInstallCheck({ notLanded, stale, stillVulnerable }, { npm 
     sections.push(s);
   }
   return sections.join('\n');
+}
+
+/**
+ * The route that lands one pin `checkInstall` found not applied, as one line: the
+ * same advice `formatInstallCheck` gives, worded by the npm release that ran.
+ *
+ * @param {Pick<PinNotLanded, 'name' | 'inRange'>} gap
+ * @param {string | null} [npm]
+ */
+export function installRouteText(gap, npm = null) {
+  const reinstall = 'rm -rf node_modules package-lock.json && npm install';
+  if (gap.inRange) return `delete the pin from package.json, then run npm update ${gap.name}`;
+  const update = npmUpdateAppliesPins(npm);
+  if (update === 'no') return `npm ${npm}'s npm update doesn't apply this pin; only a full reinstall does: ${reinstall}`;
+  const lead = update === 'yes' ? 'run' : 'try';
+  return `${lead} npm update ${gap.name}; if the lockfile still has the older version, only a full reinstall applies it: ${reinstall}`;
 }
 
 /**

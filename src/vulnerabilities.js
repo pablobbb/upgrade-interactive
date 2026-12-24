@@ -36,9 +36,24 @@ export const SEVERITY = {
 
 const CONCURRENCY = 8;
 
-/** @param {string} sev */
-function severityRank(sev) {
-  return (SEVERITY[sev] && SEVERITY[sev].rank) || 0;
+/**
+ * @param {string} sev
+ * @returns {sev is Severity}
+ */
+const isSeverity = (sev) => Object.hasOwn(SEVERITY, sev);
+
+/**
+ * The level an advisory's free-form severity names, which comes off the network
+ * as any string: lowercased, a level it doesn't name ("info") as low, and null
+ * when there is none.
+ *
+ * @param {unknown} raw
+ * @returns {Severity | null}
+ */
+export function toSeverity(raw) {
+  if (typeof raw !== 'string' || raw === '') return null;
+  const sev = raw.toLowerCase();
+  return isSeverity(sev) ? sev : 'low';
 }
 
 /**
@@ -586,6 +601,8 @@ export function staleOverridesApplied(stale, before, after) {
  *   11.15–11.17, `npm update` lands on the newest version in range, past the pin
  *   (F2; docs/2026-12-16-spike-npm-releases.md, sections 1 and 2). Bundled copies
  *   are left out, since npm never applies an override inside a bundle.
+ * - `unmatched`: each of this run's pins under a "parent@version" key (or a
+ *   "parent@range" one) that no installed parent matches, so it pins nothing.
  * - `stale`: older overrides the lockfile doesn't reflect either. Listed only when
  *   there is a gap, because the ways to close one (a reinstall, or `npm update` on
  *   some releases) also apply these, and in the field report would have lowered
@@ -602,7 +619,7 @@ export function staleOverridesApplied(stale, before, after) {
  */
 export function checkInstall(packages, overrides, pins, vulns) {
   /** @type {InstallCheck} */
-  const check = { notLanded: [], stale: [], stillVulnerable: [] };
+  const check = { notLanded: [], unmatched: [], stale: [], stillVulnerable: [] };
   if (!packages) return check;
 
   /** @type {Map<string, ReturnType<typeof installedCopies>>} */
@@ -651,6 +668,25 @@ export function checkInstall(packages, overrides, pins, vulns) {
     });
   }
 
+  // A pin under a "parent@version" key that no installed parent matches does
+  // nothing, and `unappliedOverrides` can't see it: there's no edge to compare.
+  // It happens when the same run upgrades the parent past that version.
+  for (const pin of pins) {
+    if (!pin.parent) continue;
+    const parent = splitParentKey(pin.parent);
+    if (!parent.version) continue;
+    const selector = parent.version;
+    const judged = !!semver.valid(selector) || !!semver.validRange(selector);
+    if (!judged) continue;
+    const matched = Object.entries(packages).some(
+      ([pkgPath, info]) =>
+        !!info && !info.link && typeof info.version === 'string' && nameFromLockPath(pkgPath) === parent.name &&
+        (semver.valid(selector) ? info.version === selector : semver.satisfies(info.version, selector)) &&
+        declaredRangeFor(info, pin.name) != null
+    );
+    if (!matched) check.unmatched.push({ name: pin.name, parent: pin.parent, pin: pin.to });
+  }
+
   if (check.notLanded.length > 0) check.stale = staleOverrides(packages, overrides, pins);
 
   for (const [name, vuln] of vulns || []) {
@@ -675,6 +711,36 @@ export function checkInstall(packages, overrides, pins, vulns) {
     });
   }
   return check;
+}
+
+// A package the root lists only in optionalDependencies or peerDependencies is
+// still a direct dependency to npm, which rejects an override of it that differs
+// from that range (EOVERRIDE). The writer bumps only dependencies and
+// devDependencies in place, so a pin on the root's own edge is refused, not
+// written as a top-level override that would fail every later install.
+// Measured on npm 11.13.0.
+/**
+ * @param {string} name
+ * @param {PinInstance[]} instances
+ * @param {LockPackages | null | undefined} packages
+ */
+function markRootFieldRefusal(name, instances, packages) {
+  const root = packages && packages[''];
+  if (!root) return;
+  /** @param {'dependencies' | 'devDependencies' | 'optionalDependencies' | 'peerDependencies'} field */
+  const specIn = (field) => {
+    const section = root[field];
+    return section && typeof section === 'object' && typeof section[name] === 'string' ? section[name] : null;
+  };
+  if (specIn('dependencies') != null || specIn('devDependencies') != null) return;
+  for (const field of /** @type {const} */ (['optionalDependencies', 'peerDependencies'])) {
+    const spec = specIn(field);
+    if (spec == null) continue;
+    for (const i of instances) {
+      if (i.parentName == null) i.pinRefusal = { kind: 'field', name, field, spec };
+    }
+    return;
+  }
 }
 
 // Build the per-parent picture of where a vulnerable package is installed:
@@ -1140,16 +1206,16 @@ export async function computeVulnerabilities(
     const matching = list.filter((a) => flagged.some((v) => satisfiesAdvisory(v, a)));
 
     // Worst severity across matching advisories drives the label + primary link.
+    /** @type {Severity} */
     let severity = 'low';
     let primary = matching[0] || list[0];
     for (const a of matching) {
-      const s = (a.severity || 'low').toLowerCase();
-      if (severityRank(s) > severityRank(severity)) {
+      const s = toSeverity(a.severity) ?? 'low';
+      if (SEVERITY[s].rank > SEVERITY[severity].rank) {
         severity = s;
         primary = a;
       }
     }
-    if (!SEVERITY[severity]) severity = 'low';
 
     // Verified candidates are ungated by version here: each parent needs fixes
     // relative to its own installed version. If any candidate query failed,
@@ -1196,6 +1262,7 @@ export async function computeVulnerabilities(
     const pinStrategy = decidePinStrategy(rawInstances, publishedSafe);
     const instances = mergeInstancesByOverrideKey(rawInstances, manifestSet);
     markPinRefusals(name, instances, overrides, installed && installed.packages);
+    markRootFieldRefusal(name, instances, installed && installed.packages);
 
     // Would re-resolving fix every copy with no override at all? Each
     // dependent's newest in-range version must be verified safe and no
@@ -1215,7 +1282,7 @@ export async function computeVulnerabilities(
 
     vulns.set(name, {
       advisories: matching,
-      severity: /** @type {Severity} */ (severity), // normalized to a SEVERITY level above
+      severity,
       cve: advisoryCve(primary),
       url: advisoryUrl(primary),
       affectedRange: (primary && primary.vulnerable_versions) || '',
