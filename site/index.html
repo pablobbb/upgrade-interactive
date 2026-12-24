@@ -2,11 +2,17 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- Only CSS under .js hides a view, so a reader that runs no script (an
+       agent, an extractor, JS turned off) gets both, one after the other. -->
+  <script>
+    document.documentElement.classList.add('js');
+    if (location.hash === '#agent') document.documentElement.setAttribute('data-view', 'agent');
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>upgrade-interactive</title>
-  <meta name="description" content="An interactive dependency upgrader for npm, inspired by yarn upgrade-interactive, with vulnerability warnings and one-key npm overrides.">
+  <meta name="description" content="An interactive dependency upgrader for npm, inspired by yarn upgrade-interactive, with vulnerability warnings, one-key npm overrides, and a JSON plan for scripts, CI and AI agents.">
   <meta property="og:title" content="upgrade-interactive">
-  <meta property="og:description" content="Pick npm upgrades from a Current / Range / Latest table, see vulnerabilities, and pin safe versions with one key.">
+  <meta property="og:description" content="Pick npm upgrades from a Current / Range / Latest table, see vulnerabilities, and pin safe versions with one key, or drive it with a JSON plan for scripts, CI and AI agents.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://raw.githubusercontent.com/pablobbb/upgrade-interactive/main/assets/screenshot.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -99,6 +105,22 @@
     .install button:hover { color: var(--text); }
     .install button[data-done] { color: var(--green); }
     .facts { margin: 1rem 0 0; font-size: 0.9rem; color: var(--muted); }
+
+    /* Human / Agent·CI switch. Hidden without JS, which shows both views. */
+    .switch {
+      display: none; gap: 2px; margin: 0 0 1.75rem; padding: 3px;
+      border: 1px solid var(--line); border-radius: 999px; background: var(--bg-raised);
+    }
+    .js .switch { display: inline-flex; }
+    .switch button {
+      font: 500 0.9rem var(--sans); color: var(--muted); background: none; cursor: pointer;
+      border: 0; border-radius: 999px; padding: 0.4rem 1rem;
+    }
+    .switch button:hover { color: var(--text); }
+    .switch button[aria-pressed="true"] { background: var(--line); color: var(--text); }
+    .js .view-agent { display: none; }
+    .js[data-view="agent"] .view-agent { display: block; }
+    .js[data-view="agent"] .view-human { display: none; }
     .facts code { font-size: 0.85em; color: var(--text); white-space: nowrap; }
 
     /* Screenshot */
@@ -109,6 +131,16 @@
       aspect-ratio: 1870 / 1144;
       background: #1b1b26;
     }
+
+    /* The plan round trip, as text an agent can read and a person can copy */
+    figure.cmd { margin-top: 0; margin-bottom: 5rem; }
+    figure.cmd pre {
+      margin: 0; padding: 1.25rem 1.5rem; overflow-x: auto;
+      border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); box-shadow: var(--shadow);
+      font: 500 0.95rem/1.75 var(--mono);
+    }
+    figure.cmd .c { color: var(--muted); }
+    figure.cmd .p::before { content: "$ "; color: var(--muted); }
 
     /* Keys-as-features */
     section h2 {
@@ -122,7 +154,7 @@
     }
     @media (max-width: 34rem) { .keys li { grid-template-columns: 1fr; } }
     .keys .k { display: flex; gap: 0.4rem; align-items: flex-start; flex-wrap: wrap; }
-    kbd {
+    kbd, .flag {
       display: inline-block; min-width: 2.1em; padding: 0.2em 0.55em; text-align: center;
       font-size: 0.9rem; font-weight: 600; line-height: 1.4;
       border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 6px;
@@ -166,11 +198,16 @@
 
   <main>
     <section class="hero wrap">
-      <h1>Upgrade npm dependencies <em>without leaving the keyboard.</em></h1>
+      <div class="switch" role="group" aria-label="Show the page for">
+        <button type="button" data-view="human" aria-pressed="true">Human</button>
+        <button type="button" data-view="agent" aria-pressed="false">Agent / CI</button>
+      </div>
+      <h1>Upgrade npm dependencies <em id="clause">without leaving the keyboard.</em></h1>
       <p class="lede">
         Choose a version for each package from a Current / Range / Latest table, like
         <code>yarn upgrade-interactive</code>. It also shows <strong>vulnerabilities</strong>
         and pins safe versions with npm <strong><code>overrides</code></strong>, one key per fix.
+        Scripts, CI and AI agents get the same choices as a <strong>JSON plan</strong> to edit and apply.
       </p>
       <div class="install">
         <code id="cmd">npx upgrade-interactive</code>
@@ -179,6 +216,7 @@
       <p class="facts">Node 18+ · Linux, macOS and Windows · or <code>npm i -g upgrade-interactive</code> and run <code>nui</code></p>
     </section>
 
+    <div class="view view-human">
     <figure class="shot wrap">
       <img src="screenshot.png" width="1870" height="1144"
            alt="upgrade-interactive in a terminal: packages listed with Current, Range and Latest columns, a high-severity advisory under axios, a minimist row offering an override from 1.2.5 to 1.2.6, and an unused override for glob-parent.">
@@ -224,13 +262,67 @@
       </ul>
     </section>
 
+    </div>
+
+    <div class="view view-agent">
+    <figure class="cmd wrap">
+      <pre><code><span class="c"># every upgrade, vulnerability and fix; writes nothing</span>
+<span class="p">npx upgrade-interactive --json &gt; plan.json</span>
+<span class="c"># check the edits: nothing written or installed</span>
+<span class="p">npx upgrade-interactive --apply plan.json --dry-run</span>
+<span class="c"># write, npm install, read the lockfile back</span>
+<span class="p">npx upgrade-interactive --apply plan.json</span></code></pre>
+    </figure>
+
+    <section class="wrap" aria-labelledby="how-agent">
+      <h2 id="how-agent">How it works for agents and CI</h2>
+      <ul class="keys">
+        <li>
+          <div class="k"><code class="flag">--json</code></div>
+          <div>
+            <h3>Print the plan</h3>
+            <p>Every upgrade, vulnerability and fix the picker would offer, with one editable field per item.
+              Needs no terminal, writes nothing.</p>
+          </div>
+        </li>
+        <li>
+          <div class="k"><code class="flag">choice</code><code class="flag">apply</code><code class="flag">remove</code></div>
+          <div>
+            <h3>Edit what to change</h3>
+            <p>For example a package's <code>choice</code> (<code>current</code>, <code>range</code> or <code>latest</code>),
+              a vulnerability's <code>apply</code>, an unused override's <code>remove</code>. An unedited plan writes nothing.</p>
+          </div>
+        </li>
+        <li>
+          <div class="k"><code class="flag">--dry-run</code></div>
+          <div>
+            <h3>Check it</h3>
+            <p>Recomputes everything, and refuses a plan made against a different <code>package.json</code> or lockfile,
+              or a choice the picker wouldn't offer. Writes and installs nothing.</p>
+          </div>
+        </li>
+        <li>
+          <div class="k"><code class="flag">--apply</code></div>
+          <div>
+            <h3>Apply and check the result</h3>
+            <p>Writes <code>package.json</code>, runs <code>npm install</code> and reads the lockfile back. Exits 0 when every
+              pin landed, 1 when it refused the plan, 3 when a pin didn't land, 4 when <code>npm install</code> failed.
+              With <code>--json</code> it prints a result document.</p>
+          </div>
+        </li>
+      </ul>
+    </section>
+    </div>
+
     <section class="ref wrap" aria-labelledby="ref">
       <h2 id="ref">Reference</h2>
       <p>Works across npm workspaces from any directory in the repo. Flags, environment variables, the
-        <code>package.json</code> config block and the cases where it does something different from npm or yarn are all in the README.</p>
+        <code>package.json</code> config block, the JSON plan for scripts and agents, and the cases where it does
+        something different from npm or yarn are all in the README.</p>
       <ul>
         <li><a href="https://github.com/pablobbb/upgrade-interactive#flags">Flags &amp; config</a></li>
         <li><a href="https://github.com/pablobbb/upgrade-interactive#workspaces">Workspaces</a></li>
+        <li><a href="https://github.com/pablobbb/upgrade-interactive#scripts-and-ai-agents">Scripts &amp; agents</a></li>
         <li><a href="https://github.com/pablobbb/upgrade-interactive#notes">Notes</a></li>
         <li><a href="https://github.com/pablobbb/upgrade-interactive/blob/main/CHANGELOG.md">Changelog</a></li>
       </ul>
@@ -256,6 +348,31 @@
           setTimeout(function () { btn.textContent = 'Copy'; btn.removeAttribute('data-done'); }, 1600);
         });
       });
+    })();
+
+    // The switch: #agent selects the agent view, on load and when the hash changes.
+    (function () {
+      var root = document.documentElement;
+      var clause = document.getElementById('clause');
+      var clauses = { human: clause.textContent, agent: 'from a script, an agent or CI.' };
+      var buttons = document.querySelectorAll('.switch button');
+      function show(view) {
+        root.setAttribute('data-view', view);
+        clause.textContent = clauses[view];
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].setAttribute('aria-pressed', String(buttons[i].getAttribute('data-view') === view));
+        }
+      }
+      function fromHash() { show(location.hash === '#agent' ? 'agent' : 'human'); }
+      for (var i = 0; i < buttons.length; i++) {
+        buttons[i].addEventListener('click', function () {
+          var view = this.getAttribute('data-view');
+          history.replaceState(null, '', view === 'agent' ? '#agent' : location.pathname + location.search);
+          show(view);
+        });
+      }
+      window.addEventListener('hashchange', fromHash);
+      fromHash();
     })();
   </script>
 </body>

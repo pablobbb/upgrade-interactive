@@ -1,6 +1,7 @@
 # Plan: every OS, how npm behaves, and agent mode (2.x)
 
-Status: **Phases 0 and 1 done** (0.5 deferred); 2.4.0 can be released once Phase 1 merges.
+Status: **Phases 0 and 1 done** (0.5 deferred), and ship with agent mode as 2.4.0 (2026-12-24). The
+release numbers below moved up one to match: agent mode merged before 2.4.0 was cut.
 Written 2026-12-16 and rescoped the same day: 2.x carries everything except the new TUI experience, which
 is v3 (last section).
 Evidence: `docs/2026-12-16-spike-npm-releases.md` (the spike).
@@ -36,10 +37,9 @@ Related: `PLAN_2026-12-16_agent-mode.md`, the agent mode plan. Phase 4 takes in 
 
 | Release | Contents |
 | --- | --- |
-| 2.4.0 | Phases 0 and 1: CI on Windows and macOS with the fixes it needs, CI on npm 11.13.0 and 12.2.3, the npm wording, the npm release named, advice worded by release, stale pins listed before the install |
-| 2.5.0 | Agent mode |
-| 2.6.0 | Phase 2: the preview engine |
-| 2.7.0 | Phases 3 and 4: settling stale pins, and the follow-ups the tool runs |
+| 2.4.0 | Phases 0 and 1, and agent mode: CI on Windows and macOS with the fixes it needs, CI on npm 11.13.0 and 12.2.3, the npm wording, the npm release named, advice worded by release, stale pins listed before the install |
+| 2.5.0 | Phase 2: the preview engine |
+| 2.6.0 | Phases 3 and 4: settling stale pins, and the follow-ups the tool runs |
 | 3.0.0 | The new UX only (last section) |
 
 - **Phases 0 and 1 ship together.** They share `src/npm.js`, the CI jobs that test them, and the README
@@ -198,7 +198,7 @@ phase:
   `npmVersion` on the real npm; each wording of the route; `staleOverrides` and `staleOverridesApplied`;
   `formatStaleApplied`.
 
-## Agent mode (2.5.0)
+## Agent mode (2.4.0)
 
 Planned in `PLAN_2026-12-16_agent-mode.md`. It shares with this plan:
 - `src/npm.js`, from Phase 0.4;
@@ -208,7 +208,7 @@ Planned in `PLAN_2026-12-16_agent-mode.md`. It shares with this plan:
 
 It's also where Phases 2 to 4 surface: each adds fields to `plan@1` and `result@1`, listed in those phases.
 
-## Phase 2: the preview engine (2.6.0)
+## Phase 2: the preview engine (2.5.0)
 
 - **2.1 `src/preview.js` (new, no React).**
   `previewInstall({ project, selections, overrides, removals, steps }, deps)` returns a `Preview`.
@@ -269,7 +269,7 @@ It's also where Phases 2 to 4 surface: each adds fields to `plan@1` and `result@
     and is a forecast).
   - `--help`; CHANGELOG **Added**.
 
-## Phase 3: stale pins first (2.7.0)
+## Phase 3: stale pins first (2.6.0)
 
 - **3.1 Writer.** Bump an override's value, top-level or a child. Deleting uses the child-pin removal that
   ships with agent mode (today `src/package-file.js:500` removes only top-level entries). Test both
@@ -287,7 +287,7 @@ It's also where Phases 2 to 4 surface: each adds fields to `plan@1` and `result@
   - **Watch `esbuild`:** with two versions installed, a bump to 0.28.2 landed on most releases, but as a
     new nested copy on 11.13.0 and 11.17.0. The preview shows which.
 
-## Phase 4: follow-ups the tool runs (2.7.0)
+## Phase 4: follow-ups the tool runs (2.6.0)
 
 This takes in the logic of `PLAN_2026-10-17_fixes.md` Phase B (B1–B5) and the additions in
 `PLAN_2026-11-04_fixes.md` Phase B. Only the TUI's use of it, starting with what `o` does, waits for v3.
@@ -329,10 +329,9 @@ run's own install.
 
 | Release | Must hold |
 | --- | --- |
-| 2.4.0 | **CI:** every job is green: Ubuntu on Node 18 to 26, Windows and macOS on Node 18 and 26, npm 11.13.0 and 12.2.3. A CRLF manifest stays CRLF after a write. Only then do the README and CONTRIBUTING name the three operating systems. The npm sentence matches the spike. **Replay with npm 11.13.0:** the post-install text names the release, and doesn't suggest `npm update` for `glob` and `minimatch`; with 11.19.1 it does. The stale pins are listed before the install. |
-| 2.5.0 | The agent plan's own verification. |
-| 2.6.0 | **Previews of the replay:** 11.13.0 predicts the 5 pins and 6 copies; 11.19.1 predicts `glob` and `minimatch` landing, plus the second `vue` and `devalue` 5.9.4; 10.9.9 predicts `nuxt` still vulnerable. **Re-install previews:** on 10.9.9, npm's crash shows as an unavailable route; on 12.2.3, the preview reports `EALLOWREMOTE` and asks. **CI fixtures:** the preview's `checkInstall` equals the real one. |
-| 2.7.0 | On 11.19.1 and 12.2.3, settling and then updating leaves 3, with no downgrade (spike, 3). The re-install preview shows about 600 entries and the `nx` advisory. After each follow-up, the check reports what changed. |
+| 2.4.0 | **CI:** every job is green: Ubuntu on Node 18 to 26, Windows and macOS on Node 18 and 26, npm 11.13.0 and 12.2.3. A CRLF manifest stays CRLF after a write. Only then do the README and CONTRIBUTING name the three operating systems. The npm sentence matches the spike. **Replay with npm 11.13.0:** the post-install text names the release, and doesn't suggest `npm update` for `glob` and `minimatch`; with 11.19.1 it does. The stale pins are listed before the install. The agent plan's own verification. |
+| 2.5.0 | **Previews of the replay:** 11.13.0 predicts the 5 pins and 6 copies; 11.19.1 predicts `glob` and `minimatch` landing, plus the second `vue` and `devalue` 5.9.4; 10.9.9 predicts `nuxt` still vulnerable. **Re-install previews:** on 10.9.9, npm's crash shows as an unavailable route; on 12.2.3, the preview reports `EALLOWREMOTE` and asks. **CI fixtures:** the preview's `checkInstall` equals the real one. |
+| 2.6.0 | On 11.19.1 and 12.2.3, settling and then updating leaves 3, with no downgrade (spike, 3). The re-install preview shows about 600 entries and the `nx` advisory. After each follow-up, the check reports what changed. |
 
 Every release: `npm run typecheck` (zero errors), `npm run test:unit` and `npm run test:integration`
 green; README, `--help` and CHANGELOG re-read against the change; a capture run against a real project
@@ -355,5 +354,5 @@ Each item needs the 2.x engine, and changes what the user sees or what a key doe
 - `o` staging `npm update` for in-range fixes by default;
 - the preview on by default, with `--no-preview`;
 - `App` restructured into stages over the 2.x pipeline, plus the rendering library if that ever changes;
-- where the flow offers a re-install. The 2026-10-11 v3 flow led with one ("fresh lock first"). From 2.7.0
+- where the flow offers a re-install. The 2026-10-11 v3 flow led with one ("fresh lock first"). From 2.6.0
   it's a previewed route, and where v3 puts it is a UX decision (spike, section 4).

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.4.0 — 2026-12-24
 
 ### Added
 
@@ -93,6 +93,9 @@
 - CI also runs on Windows and macOS, and on npm 11.13.0 and 12.2.3.
 - The package's homepage on npm is now the project site,
   https://pablobbb.github.io/upgrade-interactive/, instead of the GitHub README.
+- **The project site has a Human / Agent·CI switch.** The agent view shows the
+  `--json` / `--apply` round trip and what each step does. Both views are in
+  the page's HTML, so an agent reading it without running scripts sees both.
 
 ## 2.3.1 — 2026-12-15
 
