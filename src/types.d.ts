@@ -140,9 +140,12 @@ export interface BulkAdvisories {
   advisories: Map<string, Advisory[]>;
 }
 
+/** The colour of the first segment that changes, and every segment after it. */
+export type SpanColor = 'gray' | 'red' | 'yellow' | 'green' | 'magenta';
+
 export interface Span {
   text: string;
-  color: string | null;
+  color: SpanColor | null;
 }
 
 export interface Suggestion {
@@ -436,7 +439,8 @@ export interface PlanPackage {
 
 export interface PlanAdvisory {
   id: string;
-  severity: string | null;
+  /** As `toSeverity` reads the advisory's own: null when it names none. */
+  severity: Severity | null;
   url: string | null;
   ranges: string[];
 }
@@ -532,8 +536,9 @@ export interface PlanDocument {
   fingerprint: string;
   audit: 'ok' | 'offline' | 'skipped';
   /**
-   * Packages whose registry lookup failed: missing from `packages`, or flagged
-   * with fix "none" because no version could be checked.
+   * Packages whose registry lookup failed: missing from `packages`, flagged with
+   * fix "none" because no version could be checked, or an override left out of
+   * `unusedOverrides` because it couldn't be judged.
    */
   unreachable: string[];
   packages: PlanPackage[];

@@ -15,7 +15,7 @@ import path from 'node:path';
 import semver from 'semver';
 
 import { loadInstalledVersions } from './lockfile.js';
-import { computeVulnerabilities } from './vulnerabilities.js';
+import { computeVulnerabilities, toSeverity } from './vulnerabilities.js';
 import { fetchSuggestions } from './semver-suggest.js';
 import { mapWithConcurrency, lookupPackage } from './registry.js';
 import { manifestPathsOf } from './summary.js';
@@ -184,7 +184,7 @@ function advisoriesOf(vuln) {
     const ghsa = a.github_advisory_id || (a.url ? /\/(GHSA-[\w-]+)$/i.exec(a.url)?.[1] : undefined);
     const id = ghsa || (a.id != null ? String(a.id) : a.url || a.vulnerable_versions);
     let entry = byId.get(id);
-    if (!entry) byId.set(id, (entry = { id, severity: a.severity ?? null, url: a.url ?? null, ranges: [] }));
+    if (!entry) byId.set(id, (entry = { id, severity: toSeverity(a.severity), url: a.url ?? null, ranges: [] }));
     if (!entry.ranges.includes(a.vulnerable_versions)) entry.ranges.push(a.vulnerable_versions);
   }
   for (const entry of byId.values()) entry.ranges.sort(byText);

@@ -100,6 +100,21 @@ describe('reportToPlan', () => {
     assert.deepEqual(plan.unusedOverrides.map((o) => [o.name, o.remove]), [['brace-expansion', false], ['left-pad', false]]);
   });
 
+  // The bulk endpoint's severity is any string: the plan carries a level.
+  it('gives each advisory a severity level, or null when it names none', async () => {
+    const dir = await standalone({ dependencies: {} });
+    const vuln = globalVuln({
+      advisories: [
+        { id: 1, vulnerable_versions: '<1.5.0', severity: 'HIGH' },
+        { id: 2, vulnerable_versions: '<1.2.0', severity: 'info' },
+        { id: 3, vulnerable_versions: '<1.1.0' },
+      ],
+    });
+    const plan = await reportToPlan(await handReport(dir, { result: { offline: false, vulns: new Map([['qs', vuln]]) } }));
+
+    assert.deepEqual(present(plan.vulnerabilities[0]).advisories.map((x) => [x.id, x.severity]), [['1', 'high'], ['2', 'low'], ['3', null]]);
+  });
+
   it('names the audit: ok, offline, or skipped', async () => {
     const dir = await standalone({ dependencies: {} });
 

@@ -7,7 +7,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { computeVulnerabilities, checkInstall, staleOverrides, staleOverridesApplied } from '../../src/vulnerabilities.js';
+import { computeVulnerabilities, checkInstall, staleOverrides, staleOverridesApplied, toSeverity } from '../../src/vulnerabilities.js';
 import { defaultOverrideSelection, isPinBlocked, pinBlockedReason } from '../../src/override-select.js';
 import { vulnFixture } from '../typed-fixtures.mjs';
 import { present } from '../narrow.mjs';
@@ -1314,5 +1314,24 @@ describe('computeVulnerabilities — a root optional or peer dependency', () => 
 
     assert.equal(isPinBlocked(v), false);
     assert.equal(defaultOverrideSelection(v), '1.2.6');
+  });
+});
+
+// An advisory's severity comes off the network as any string.
+describe('toSeverity', () => {
+  it('reads a level whatever its case', () => {
+    assert.equal(toSeverity('critical'), 'critical');
+    assert.equal(toSeverity('Moderate'), 'moderate');
+  });
+
+  it("reads a level it doesn't know as low, and none as null", () => {
+    assert.equal(toSeverity('info'), 'low');
+    assert.equal(toSeverity(undefined), null);
+    assert.equal(toSeverity(''), null);
+    assert.equal(toSeverity(3), null);
+  });
+
+  it('never reads an Object.prototype key as a level', () => {
+    assert.equal(toSeverity('constructor'), 'low');
   });
 });

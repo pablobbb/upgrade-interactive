@@ -36,9 +36,24 @@ export const SEVERITY = {
 
 const CONCURRENCY = 8;
 
-/** @param {string} sev */
-function severityRank(sev) {
-  return (SEVERITY[sev] && SEVERITY[sev].rank) || 0;
+/**
+ * @param {string} sev
+ * @returns {sev is Severity}
+ */
+const isSeverity = (sev) => Object.hasOwn(SEVERITY, sev);
+
+/**
+ * The level an advisory's free-form severity names, which comes off the network
+ * as any string: lowercased, a level it doesn't name ("info") as low, and null
+ * when there is none.
+ *
+ * @param {unknown} raw
+ * @returns {Severity | null}
+ */
+export function toSeverity(raw) {
+  if (typeof raw !== 'string' || raw === '') return null;
+  const sev = raw.toLowerCase();
+  return isSeverity(sev) ? sev : 'low';
 }
 
 /**
@@ -1191,16 +1206,16 @@ export async function computeVulnerabilities(
     const matching = list.filter((a) => flagged.some((v) => satisfiesAdvisory(v, a)));
 
     // Worst severity across matching advisories drives the label + primary link.
+    /** @type {Severity} */
     let severity = 'low';
     let primary = matching[0] || list[0];
     for (const a of matching) {
-      const s = (a.severity || 'low').toLowerCase();
-      if (severityRank(s) > severityRank(severity)) {
+      const s = toSeverity(a.severity) ?? 'low';
+      if (SEVERITY[s].rank > SEVERITY[severity].rank) {
         severity = s;
         primary = a;
       }
     }
-    if (!SEVERITY[severity]) severity = 'low';
 
     // Verified candidates are ungated by version here: each parent needs fixes
     // relative to its own installed version. If any candidate query failed,
@@ -1267,7 +1282,7 @@ export async function computeVulnerabilities(
 
     vulns.set(name, {
       advisories: matching,
-      severity: /** @type {Severity} */ (severity), // normalized to a SEVERITY level above
+      severity,
       cve: advisoryCve(primary),
       url: advisoryUrl(primary),
       affectedRange: (primary && primary.vulnerable_versions) || '',
