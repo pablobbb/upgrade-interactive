@@ -1,0 +1,48 @@
+{
+  "_about": "The project the site's live demo runs on: the same packages as the README screenshot. A hand-written, minimal tree, not a real install. Kept in one file, not as package.json / package-lock.json, so GitHub's dependency graph doesn't read its deliberately vulnerable versions as this repo's own.",
+  "packageJson": {
+    "name": "demo-app",
+    "version": "1.0.0",
+    "private": true,
+    "dependencies": {
+      "axios": "^0.21.1",
+      "chalk": "^4.1.0",
+      "react": "^18.2.0"
+    },
+    "devDependencies": {
+      "eslint": "^8.57.0",
+      "vitest": "~1.6.0"
+    },
+    "overrides": {
+      "glob-parent": "5.1.2"
+    }
+  },
+  "lockfile": {
+    "name": "demo-app",
+    "version": "1.0.0",
+    "lockfileVersion": 3,
+    "requires": true,
+    "packages": {
+      "": {
+        "name": "demo-app",
+        "version": "1.0.0",
+        "dependencies": {
+          "axios": "^0.21.1",
+          "chalk": "^4.1.0",
+          "react": "^18.2.0"
+        },
+        "devDependencies": {
+          "eslint": "^8.57.0",
+          "vitest": "~1.6.0"
+        }
+      },
+      "node_modules/axios": { "version": "0.21.1" },
+      "node_modules/chalk": { "version": "4.1.0" },
+      "node_modules/eslint": { "version": "8.57.0", "dev": true, "dependencies": { "mkdirp": "^0.5.5" } },
+      "node_modules/minimist": { "version": "1.2.5", "dev": true },
+      "node_modules/mkdirp": { "version": "0.5.5", "dev": true, "dependencies": { "minimist": "^1.2.5" } },
+      "node_modules/react": { "version": "18.2.0" },
+      "node_modules/vitest": { "version": "1.6.0", "dev": true }
+    }
+  }
+}

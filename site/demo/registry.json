@@ -1,0 +1,40 @@
+{
+  "_about": "What the npm registry answers for the live demo: a few real published versions per package, and one real advisory for each vulnerable version, copied from npm's bulk advisories endpoint. Frozen on purpose: the demo screen should match the README screenshot, not drift with the registry.",
+  "packages": {
+    "axios": { "versions": ["0.21.1", "0.21.2", "0.21.3", "0.21.4", "1.7.2"], "distTags": { "latest": "1.7.2" } },
+    "chalk": { "versions": ["4.1.0", "4.1.1", "4.1.2", "5.0.0", "5.3.0"], "distTags": { "latest": "5.3.0" } },
+    "eslint": { "versions": ["8.57.0", "9.0.0", "9.9.0"], "distTags": { "latest": "9.9.0" } },
+    "minimist": { "versions": ["1.2.5", "1.2.6", "1.2.8"], "distTags": { "latest": "1.2.8" } },
+    "react": { "versions": ["18.2.0", "18.3.0", "18.3.1"], "distTags": { "latest": "18.3.1" } },
+    "vitest": { "versions": ["1.6.0", "1.6.1", "2.0.0", "2.0.5"], "distTags": { "latest": "2.0.5" } }
+  },
+  "advisories": {
+    "axios": [
+      {
+        "id": 1102326,
+        "url": "https://github.com/advisories/GHSA-cph5-m8f7-6c5x",
+        "title": "axios Inefficient Regular Expression Complexity vulnerability",
+        "severity": "high",
+        "vulnerable_versions": "<0.21.2"
+      }
+    ],
+    "minimist": [
+      {
+        "id": 1097678,
+        "url": "https://github.com/advisories/GHSA-xvch-5gv4-984h",
+        "title": "Prototype Pollution in minimist",
+        "severity": "critical",
+        "vulnerable_versions": ">=1.0.0 <1.2.6"
+      }
+    ],
+    "vitest": [
+      {
+        "id": 1117403,
+        "url": "https://github.com/advisories/GHSA-9crc-q9x8-hgqq",
+        "title": "Vitest allows Remote Code Execution when accessing a malicious website while Vitest API server is listening",
+        "severity": "critical",
+        "vulnerable_versions": ">=1.0.0 <1.6.1"
+      }
+    ]
+  }
+}

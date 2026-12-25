@@ -613,6 +613,8 @@ export interface AuditArgs {
 /** The registry lookup the audit makes, for a caller that tracks failures. */
 export interface AuditDeps {
   fetchPackageMeta?: (name: string) => Promise<PackageMeta | null>;
+  /** The advisories lookup; the live npm endpoint when absent. */
+  fetchBulkAdvisories?: (versionsByName: Record<string, Iterable<string>>) => Promise<BulkAdvisories>;
 }
 
 /** The network and npm calls `buildReport` makes, injectable in tests. */
@@ -645,4 +647,19 @@ export interface CliArgs {
   applyFile: string | null;
   dryRun: boolean;
   json: boolean;
+}
+
+/**
+ * What agent mode (src/agent.js) reads from and writes to: the process, from
+ * cli.js, or an in-memory project, from the project site's live demo.
+ */
+export interface AgentIo {
+  stdout(text: string): void;
+  stderr(text: string): void;
+  /** The directory the run treats as the current one. */
+  cwd: string;
+  env: Record<string, string | undefined>;
+  stdinIsTTY: boolean;
+  /** The plan, for `--apply -`. */
+  readStdin(): Promise<Buffer>;
 }

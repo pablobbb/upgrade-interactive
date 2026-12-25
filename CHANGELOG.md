@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The project site's screenshot is now a live terminal.** It runs the real
+  TUI in the browser on a demo project, with the same suggestion and audit code
+  as the CLI, on fixed registry answers. ↑ ↓ ← →, `c` `r` `l`, `o`, `x`, Enter
+  and Esc work as in a terminal, with a key bar on touchscreens. Enter prints
+  the summary the CLI would, then stops short of writing anything. Without
+  JavaScript, or until the demo has loaded, the page shows the screenshot.
+- **The site's Agent / CI view runs the round trip too.** Each of its three
+  commands has a Run button: `--json` writes plan.json into an editor, and
+  `--apply` reads your edits back, with the CLI's own checks, refusals and
+  result documents (`--json` optional). The last step writes package.json with
+  npm install off, since a browser can't run npm, and shows the diff.
+
+### Changed
+
+- **The README screenshot is a real frame of the TUI.** It used to be put
+  together from the components by hand, which listed rows in an order the tool
+  doesn't use, and labelled a moderate axios advisory as high. It is now drawn
+  from the live demo's project after the same opening keys, with real
+  advisories for axios, vitest and minimist.
+
 ## 2.4.0 — 2026-12-24
 
 ### Added

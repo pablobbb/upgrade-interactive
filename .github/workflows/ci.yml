@@ -87,6 +87,32 @@ jobs:
       - name: Type-check
         run: npm run typecheck
 
+  # The project site's live demos bundle src/ for the browser (scripts/build-site.mjs).
+  # Pages only redeploys on a release or a site change, so a src/ change that
+  # breaks a bundle, at build time or when it loads in the page, would otherwise
+  # surface at the next release. This builds them and checks in headless Chrome
+  # (preinstalled on the runner) that both demos start.
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the site
+        run: npm run build:site
+
+      - name: The live demos start
+        run: npm run check:site
+
   # Secrets and personal data must never reach this public repo
   # (scripts/check-sensitive.mjs). The pre-push hook stops them before a push;
   # this catches a clone that doesn't have it enabled. Findings are masked, since
