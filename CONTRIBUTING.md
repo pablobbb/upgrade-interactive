@@ -12,9 +12,10 @@ issue.
 ```sh
 npm ci
 git config core.hooksPath .githooks   # once per clone: the pre-push check below
-npm test              # unit + integration
+npm test              # unit + integration + end to end
 npm run test:unit     # test/unit/*.test.mjs
 npm run test:integration
+npm run test:e2e      # test/e2e/*.test.mjs, in a real terminal (Node 20+)
 npm run typecheck     # JSDoc types, checked by tsc
 npm run check:sensitive   # secrets and personal data in tracked files
 ```
@@ -83,6 +84,35 @@ it hit the live registry — **never gate an assertion there on a fixed
 `wait(ms)`**. Poll with `waitForFrame` / `rowsLoaded`, and inject
 `loadSuggestions` / `runAudit` when the *ordering* of those two is what's under
 test.
+
+`test/e2e/` runs the real `nui` binary in a real terminal, through
+[`@microsoft/tui-test`](https://github.com/microsoft/tui-test): a pseudo-terminal
+and an emulator, so a test presses keys and reads the screen a person sees.
+`tui.test.mjs` covers the TUI's journeys: writing, `npm install`, aborting, the
+exit codes and the terminal left behind. `agent.test.mjs` covers agent mode run
+from a terminal. Each is a short story built on the helpers in
+`test/terminal.mjs`:
+
+```js
+const t = await startNui(dir, ['--no-install']);
+await rowsLoaded(t, 'left-pad');            // suggestions and the audit are in
+await t.press('Right');
+await t.press('Enter');
+assert.equal(await exitCodeOf(t), 0);
+assert.match(await screenOf(t), /Updated package\.json/);
+```
+
+- The same rule as `app.test.mjs`: wait on the screen (a locator's
+  `expect`/`wait`, `waitForScreen`, `exitCodeOf`), never on a fixed `wait(ms)`.
+- tui-test is pinned to an exact version: 0.1 rewrote its API and nightlies
+  ship daily. Upgrade it in a change of its own, after reading its release notes.
+- It needs Node 20 or newer, so on Node 18 the suites report themselves skipped.
+- Exit codes come from `test/nui-exit.mjs`, which runs `nui` in the same
+  terminal and prints its code. tui-test only tracks one through a shell, and a
+  shell would load your rc files.
+- A failed test prints each terminal's screen, and leaves tui-test's trace (an
+  HTML report, a screen image and a recording) in `test-results/`, which CI
+  uploads as an artifact.
 
 When fixing a bug in the manifest writer, test **both insertion orders**. A
 scoped pin and a top-level pin on the same package are written by separate
