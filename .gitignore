@@ -27,3 +27,6 @@ coverage/
 # Misc caches
 .npm/
 .cache/
+
+# tui-test traces from failing end-to-end runs (test/terminal.mjs)
+test-results/

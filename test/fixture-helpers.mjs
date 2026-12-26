@@ -6,11 +6,14 @@
 // audit, IDE npm tooling). Everything here stages a fixture into a throwaway temp
 // dir under the real names before the loaders touch it.
 
-import { readFile, readdir, mkdtemp, copyFile, writeFile } from 'node:fs/promises';
+import { readFile, readdir, mkdtemp, mkdir, copyFile, writeFile } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import semver from 'semver';
+import { execNpm } from '../src/npm.js';
 import { loadManifest, loadProject } from '../src/package-file.js';
 import { loadInstalledVersions } from '../src/lockfile.js';
 import { computeVulnerabilities } from '../src/vulnerabilities.js';
@@ -20,7 +23,7 @@ import { buildReport } from '../src/report.js';
 
 /**
  * @import {
- *   Advisory, BulkAdvisories, OverrideSpec, PackageMeta, RemovableOverride, Vuln,
+ *   Advisory, BulkAdvisories, OverrideSpec, PackageMeta, PlanDocument, RemovableOverride, Vuln,
  * } from '../src/types.js'
  */
 
@@ -98,6 +101,23 @@ export async function stageFixture(fixtureDir) {
   return work;
 }
 
+// A throwaway project from a manifest, with the same `.tool-versions` as
+// stageFixture. `files` are written beside it, keyed by relative path.
+/**
+ * @param {Record<string, unknown>} manifest
+ * @param {Record<string, string>} [files]
+ */
+export async function stageProject(manifest, files = {}) {
+  const work = await mkdtemp(path.join(tmpdir(), 'nui-project-'));
+  await writeFile(path.join(work, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  await writeFile(path.join(work, '.tool-versions'), `nodejs ${process.versions.node}\n`, 'utf8');
+  for (const [rel, text] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(work, rel)), { recursive: true });
+    await writeFile(path.join(work, rel), text, 'utf8');
+  }
+  return work;
+}
+
 // The override names the tool would offer to drop (the `x` removal flow): every
 // existing override flagged dead or redundant. Kept (unverifiable / still-needed)
 // overrides are never in this map, so they survive.
@@ -153,4 +173,76 @@ export async function reportFixture(work, snapshot) {
   const scope = { workspaces: true, filter: [], audit: true };
   const project = await loadProject(work, scope);
   return { report: await buildReport(project, { audit: true, scope }, deps), deps };
+}
+
+// ---------------------------------------------------------------------------
+// Agent mode, run as a script runs it: shared by test/integration/headless.test.mjs
+// and the terminal suites in test/e2e/.
+
+const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
+
+/** nui's environment: this process's, with npm found under asdf in a staged project. */
+export const NUI_ENV = { ...process.env, ASDF_NODEJS_VERSION: process.versions.node };
+
+/**
+ * Run nui with no terminal: stdin is a pipe (or closed), stdout and stderr are
+ * collected apart.
+ *
+ * @param {string} cwd
+ * @param {string[]} args
+ * @param {string} [input]
+ * @returns {Promise<{ code: number | null, stdout: string, stderr: string }>}
+ */
+export function nui(cwd, args, input) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: NUI_ENV, stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
+    child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(input ?? '');
+  });
+}
+
+/**
+ * The project's plan, from `nui --json`.
+ *
+ * @param {string} cwd
+ * @returns {Promise<PlanDocument>}
+ */
+export async function planOf(cwd) {
+  const { code, stdout, stderr } = await nui(cwd, ['--json']);
+  assert.equal(code, 0, stderr);
+  return JSON.parse(stdout);
+}
+
+// The fix each fixture was built around. Only that one: against today's
+// registry a fixture can flag more, and two of those pins together can be a
+// layout the writer refuses, as the TUI would.
+export const FIXED = 'brace-expansion';
+
+/**
+ * The plan with FIXED's pin applied, as `o` then Enter stages it.
+ *
+ * @param {PlanDocument} plan
+ */
+export function applyFix(plan) {
+  const v = plan.vulnerabilities.find((x) => x.name === FIXED);
+  assert.ok(v && (v.fix === 'global' || v.fix === 'scoped'), `${FIXED} should offer a pin: ${JSON.stringify(v)}`);
+  v.apply = true;
+  return plan;
+}
+
+// A workspace reaches co-body, which locked qs before its fix. On every npm
+// measured (10.8.2 to 12.2.3), `npm install` leaves a locked copy only a
+// workspace reaches where it is (docs/2026-12-16-spike-npm-releases.md), so a
+// pin on qs can't land: the shape of an exit 3.
+export async function stageUnlandedPin() {
+  const root = await stageProject({ name: 'headless', private: true, workspaces: ['packages/*'] }, {
+    'packages/a/package.json': `${JSON.stringify({ name: 'a', version: '1.0.0', dependencies: { 'co-body': '6.2.0' } }, null, 2)}\n`,
+  });
+  await execNpm(['install', '--before=2026-10-01', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: root, env: NUI_ENV, timeout: 120000 });
+  return root;
 }

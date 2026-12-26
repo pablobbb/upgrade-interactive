@@ -38,6 +38,16 @@ jobs:
       - name: Run tests
         run: npm run test
 
+      # A failing test/e2e/ case leaves tui-test's trace here: the screen, a
+      # recording and a timeline (test/terminal.mjs). Node 18 skips that suite.
+      - name: Keep end-to-end traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-traces-${{ matrix.os }}-node-${{ matrix.node-version }}
+          path: test-results/
+          if-no-files-found: ignore
+
   # npm releases that treat overrides differently from the ones the matrix above
   # gets (docs/2026-12-16-spike-npm-releases.md): 11.13.0 ignores a pin in
   # `npm update` and on a dependency added in the same install, and 12 changes
@@ -68,6 +78,14 @@ jobs:
 
       - name: Run tests
         run: npm run test
+
+      - name: Keep end-to-end traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-traces-npm-${{ matrix.npm }}
+          path: test-results/
+          if-no-files-found: ignore
 
   # Types don't vary by Node version, so this runs once rather than per matrix entry.
   typecheck:
