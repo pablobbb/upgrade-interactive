@@ -1,13 +1,51 @@
 # Plan: end-to-end tests that drive `nui` in a real terminal
 
-Status: **planned** (2026-12-22), not built. Section 5 has since been built on
-`bugfix/agent-mode-follow-ups` (2026-12-23). Line references are to that branch
-@ `741fc35`.
+Status: **built** on `feature/terminal-e2e` (2026-12-26), on `main` @ `daaac99`
+(2.4.0), after agent mode and its follow-ups merged in #42. Section 5 was built
+earlier, on `bugfix/agent-mode-follow-ups` (2026-12-23). Line references below are
+to `main` @ `daaac99`. Where the build differs from the text below:
+- **Exit codes come from a wrapper, not a shell.** tui-test's shell sessions
+  source the user's rc files (its zsh integration sources `.zshrc`), and its
+  `Profile` option sets only scrollback and colours, so there is no clean
+  shell. `test/nui-exit.mjs` runs `nui` on the same terminal and prints
+  `[nui exited: <code>]`, which `exitCodeOf` reads. It ignores SIGINT, so a
+  Ctrl+C reaching the terminal's whole group still gets reported. No pwsh
+  quoting is needed.
+- The helper also has `waitForScreen` (a polling wait, like `waitForFrame`) and
+  `lastLineIndex`, since `findLastIndex` is past the typecheck's es2022 lib.
+  `test/fixture-helpers.mjs` gains `stageProject` for a project built from a
+  manifest.
+- **`closeTerminals`** prints every terminal's screen when a test fails, and
+  closes the session with `failed`. That writes tui-test's trace (HTML report,
+  SVG screen, asciicast recording, timeline) to `test-results/`.
+- **`npm_config_loglevel` is set to `notice` in the terminal.** `npm test -s`
+  exports `silent`, which muted the install output that two cases read.
+- **The agent suite runs at 250 columns.** tui-test reads a soft-wrapped line
+  back as two lines and doesn't expose wrap flags. A plan's widest line is 224
+  columns, and the failure messages wrapped at 100.
+- **Agent case 6's fixture pin is out of date.** `unapplied-override-toplevel`
+  pins `brace-expansion` to 1.1.16, which today's advisory (`<1.1.17`) covers,
+  so the plan offers 1.1.21 and applying it writes. The test sets the manifest's
+  pin to the version the plan offers, then plans again. The message is "These
+  **pins** were already in package.json", not "overrides".
+- **Agent case 7's `--json` half** reads the result as text and doesn't parse
+  it. The terminal echoes Ctrl+D as `^D` plus two backspaces, and the
+  document's `{` lands on that line (`{D`), as it would after `cat`.
+- **The in-process parity test in `headless.test.mjs` stays.** It runs on Node
+  18, where the terminal suites skip. Only the shared helpers moved.
+- The resize case passed as written: ink redraws cleanly at 60 columns.
+- Verified locally on Node 24.16.0 and 22.17.0, 20 of 20 three runs in a row.
+  On Node 22, nvm's bin has to come first on PATH, because asdf's `npm` shim
+  reads the staged project's `.tool-versions`, which names a Node asdf doesn't
+  have. No Node 18 was installed locally. The skip path was checked by raising
+  the threshold, and CI's three Node 18 jobs confirm it. A mutation of each
+  behaviour (exit 4 as 1, abort as 0, no stdin hint, a failure that claims a
+  write, `install` named on a dry run, no ignored-config note) failed its case.
 
 ## Context
 
 `test/app.test.mjs` renders `<App>` through ink-testing-library. The TUI half of
-`src/cli.js` (lines 207–328) therefore never runs under test:
+`src/cli.js` (lines 219–340) therefore never runs under test:
 - the TTY gate, `loadProject`, and the `NUI_*`/config toggles;
 - the ignored-config note printed after the TUI;
 - `applyProject`, the summary, and `npm install` with inherited stdio;
@@ -54,11 +92,9 @@ Decisions (2026-12-22):
 
 ## Branch
 
-`feature/terminal-e2e`, cut from `main` @ `0b44454`, carrying only this plan.
-The agent-mode work and its follow-ups are the code under test, so the build
-starts once `feature/agent-mode` and `bugfix/agent-mode-follow-ups` are merged
-into `main`, after rebasing this branch onto it. The line references above stay
-at `741fc35` until then; re-check them against `main` before building.
+`feature/terminal-e2e`, cut from `main` @ `0b44454` carrying only this plan.
+It was rebased onto `main` @ `daaac99` once `feature/agent-mode` and
+`bugfix/agent-mode-follow-ups` had merged (#42), then built.
 
 ## 1. Dependency and scripts — `package.json`, `package-lock.json`
 
@@ -132,7 +168,7 @@ Projects are staged in `mkdtemp` with a `.tool-versions`, or with
    `headless.test.mjs` into `test/fixture-helpers.mjs` so both suites share them:
    `FIXED`/`applyFix`, the piped `nui()` runner, and the `co-body` → `qs`
    workspace scaffold.
-6. **The ignored-config note is seen** (`formatIgnoredConfigNote`, cli.js:257).
+6. **The ignored-config note is seen** (`formatIgnoredConfigNote`, cli.js:269).
    Use a workspace whose own `"upgrade-interactive"` block would change the run,
    then abort. In `text({ full: true })`, the note's line must sit below the
    TUI's last row.
