@@ -16,14 +16,15 @@ import { loadManifest, applyUpgrades } from '../../src/package-file.js';
 import { loadInstalledVersions } from '../../src/lockfile.js';
 import { computeVulnerabilities } from '../../src/vulnerabilities.js';
 import { bulkColumn } from '../../src/components/rows.js';
-import { FIXTURES_DIR, stageFixture, overridesFromVulns } from '../fixture-helpers.mjs';
+import {
+  FIXTURES_DIR, FIXED, NUI_ENV as env, stageFixture, stageProject, stageUnlandedPin, overridesFromVulns, nui, planOf, applyFix,
+} from '../fixture-helpers.mjs';
 import { suggestionFixture } from '../typed-fixtures.mjs';
 
 /** @import { PlanDocument, PlanPackage, ResultDocument } from '../../src/types.js' */
 
 const CLI = fileURLToPath(new URL('../../src/cli.js', import.meta.url));
 const README = fileURLToPath(new URL('../../README.md', import.meta.url));
-const env = { ...process.env, ASDF_NODEJS_VERSION: process.versions.node };
 
 /** @type {string[]} */
 const dirs = [];
@@ -31,56 +32,11 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true });
 });
 
-/**
- * Run nui with no terminal: stdin is a pipe (or closed), stdout and stderr are
- * collected apart.
- *
- * @param {string} cwd
- * @param {string[]} args
- * @param {string} [input]
- * @returns {Promise<{ code: number | null, stdout: string, stderr: string }>}
- */
-function nui(cwd, args, input) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.setEncoding('utf8').on('data', (d) => (stdout += d));
-    child.stderr.setEncoding('utf8').on('data', (d) => (stderr += d));
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(input ?? '');
-  });
-}
-
 /** @param {string} name */
 async function staged(name) {
   const work = await stageFixture(path.join(FIXTURES_DIR, name));
   dirs.push(work);
   return work;
-}
-
-/**
- * @param {string} work
- * @returns {Promise<PlanDocument>}
- */
-async function planOf(work) {
-  const { code, stdout, stderr } = await nui(work, ['--json']);
-  assert.equal(code, 0, stderr);
-  return JSON.parse(stdout);
-}
-
-// The fix each fixture was built around. Only that one: against today's
-// registry a fixture can flag more, and two of those pins together can be a
-// layout the writer refuses, as the TUI would.
-const FIXED = 'brace-expansion';
-
-/** @param {PlanDocument} plan */
-function applyFix(plan) {
-  const v = plan.vulnerabilities.find((x) => x.name === FIXED);
-  assert.ok(v && (v.fix === 'global' || v.fix === 'scoped'), `${FIXED} should offer a pin: ${JSON.stringify(v)}`);
-  v.apply = true;
-  return plan;
 }
 
 const readManifest = (/** @type {string} */ dir) => readFile(path.join(dir, 'package.json'), 'utf8');
@@ -197,21 +153,11 @@ describe('nui --apply', () => {
     assert.equal(await readManifest(work), before);
   });
 
-  // A workspace reaches co-body, which locked qs before its fix. On every npm
-  // measured (10.8.2 to 12.2.3), `npm install` leaves a locked copy only a
-  // workspace reaches where it is (docs/2026-12-16-spike-npm-releases.md), so the
-  // pin can't land, and the run must say so rather than end as if it worked.
+  // The pin can't land (stageUnlandedPin), and the run must say so rather than
+  // end as if it worked.
   it("exits 3 when a pin doesn't land, with the copy and its route in the result", async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'nui-headless-'));
+    const root = await stageUnlandedPin();
     dirs.push(root);
-    await writeFile(path.join(root, '.tool-versions'), `nodejs ${process.versions.node}\n`);
-    await writeFile(path.join(root, 'package.json'), `${JSON.stringify({ name: 'headless', private: true, workspaces: ['packages/*'] }, null, 2)}\n`);
-    await mkdir(path.join(root, 'packages', 'a'), { recursive: true });
-    await writeFile(
-      path.join(root, 'packages', 'a', 'package.json'),
-      `${JSON.stringify({ name: 'a', version: '1.0.0', dependencies: { 'co-body': '6.2.0' } }, null, 2)}\n`
-    );
-    await execNpm(['install', '--before=2026-10-01', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: root, env, timeout: 120000 });
 
     const plan = await planOf(root);
     const qs = plan.vulnerabilities.find((v) => v.name === 'qs');
@@ -238,10 +184,8 @@ describe('nui --apply against a real npm and shell', () => {
    * @param {Record<string, unknown>} manifest
    */
   async function project(manifest) {
-    const root = await mkdtemp(path.join(tmpdir(), 'nui-headless-'));
+    const root = await stageProject(manifest);
     dirs.push(root);
-    await writeFile(path.join(root, '.tool-versions'), `nodejs ${process.versions.node}\n`);
-    await writeFile(path.join(root, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     return root;
   }
 
