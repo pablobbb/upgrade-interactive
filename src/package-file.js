@@ -38,7 +38,19 @@ export async function loadManifest(cwd) {
   } catch {
     throw new Error(`No package.json found in ${cwd}`);
   }
+  return parseManifest(raw, filePath);
+}
 
+/**
+ * A manifest from its text: the part of `loadManifest` that needs no file
+ * system, for a caller that already holds the text (the site's live demo).
+ * `filePath` is only recorded, for the write that `applyUpgrades` may do.
+ *
+ * @param {string} raw
+ * @param {string} filePath
+ * @returns {Manifest}
+ */
+export function parseManifest(raw, filePath) {
   /** @type {PackageJson} */
   let json;
   try {

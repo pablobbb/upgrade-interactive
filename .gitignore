@@ -27,3 +27,6 @@ coverage/
 # Misc caches
 .npm/
 .cache/
+
+# The assembled GitHub Pages site (npm run build:site)
+_site/

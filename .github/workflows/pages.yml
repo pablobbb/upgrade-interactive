@@ -1,12 +1,23 @@
 name: Pages
 
-# Publishes site/ as the GitHub Pages landing page. The README stays the full
-# reference; the page links to it. The screenshot is copied in from assets/ so
-# there's only one copy of it in the repo.
+# Publishes the GitHub Pages landing page, assembled by scripts/build-site.mjs:
+# site/, the screenshot from assets/ (the only copy in the repo), and the live
+# demos bundled from src/. The README stays the full reference; the page links
+# to it.
+#
+# The demos are the code as of the deployed commit. src/** is deliberately not a
+# trigger, so a TUI change merged ahead of its release doesn't go live early.
+# A release bumps package.json, which redeploys the demos with what npm now ships.
 on:
   push:
     branches: [main]
-    paths: [site/**, assets/screenshot.png, .github/workflows/pages.yml]
+    paths:
+      - site/**
+      - assets/screenshot.png
+      - scripts/build-site.mjs
+      - package.json
+      - package-lock.json
+      - .github/workflows/pages.yml
   workflow_dispatch:
 
 permissions:
@@ -27,11 +38,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Use Node.js 24
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
       - name: Assemble the site
-        run: |
-          mkdir -p _site
-          cp -R site/. _site/
-          cp assets/screenshot.png _site/
+        run: npm run build:site
 
       - uses: actions/upload-pages-artifact@v5
         with:
