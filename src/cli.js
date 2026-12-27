@@ -10,19 +10,15 @@ import { loadProject, applyProject } from './package-file.js';
 import { loadInstalledVersions } from './lockfile.js';
 import { resolveToggles, parseWorkspaceOptions, parseCliArgs } from './flags.js';
 import { runNpm } from './npm.js';
-import { asciiJson, buildReport, reportToPlan, stringifyPlan } from './report.js';
-import { applyPlan, inspectInstall, exitCodeOf, decodePlanText, PlanError, RESULT_SCHEMA, UNCHECKED_NOTE } from './plan.js';
-import { INFO } from './icons.js';
+import { inspectInstall } from './plan.js';
+import { fail, runReport, runApply } from './agent.js';
 import {
-  formatSummary, formatIgnoredConfigNote, ignoredConfigText, headlessConfigKeys, formatUnreachableNote,
-  formatInstallFailure, stdinPlanHint, formatInstallCheck, formatStaleApplied, isMonorepoProject, manifestPathsOf,
+  formatSummary, formatIgnoredConfigNote, isMonorepoProject, manifestPathsOf, installText,
+  ABORTED_TEXT, NO_CHANGES_TEXT,
 } from './summary.js';
 
 /**
- * @import {
- *   CliArgs, InstallCheck, LockPackages, OverrideSpec, Overrides, Project, ResultDocument, StaleOverrideApplied,
- *   Vuln, WrittenOverride,
- * } from './types.js'
+ * @import { AgentIo, CliArgs, LockPackages, OverrideSpec, Overrides, Vuln, WrittenOverride } from './types.js'
  */
 
 /**
@@ -198,7 +194,7 @@ async function main() {
   try {
     cli = parseCliArgs(args);
   } catch (err) {
-    fail(`${/** @type {Error} */ (err).message}. Run nui --help for the options.`, args.includes('--json'));
+    process.exitCode = fail(processIo(), `${/** @type {Error} */ (err).message}. Run nui --help for the options.`, args.includes('--json'));
     return;
   }
 
@@ -213,8 +209,14 @@ async function main() {
     return;
   }
 
-  if (cli.command === 'report') return runReport(args);
-  if (cli.command === 'apply') return runApply(args, cli);
+  if (cli.command === 'report') {
+    process.exitCode = await runReport(args, processIo());
+    return;
+  }
+  if (cli.command === 'apply') {
+    process.exitCode = await runApply(args, cli, processIo());
+    return;
+  }
 
   if (!process.stdin.isTTY) {
     process.stderr.write(
@@ -270,7 +272,7 @@ async function main() {
   if (ignoredConfig) process.stderr.write(`\n${ignoredConfig}`);
 
   if (result.type === 'abort') {
-    process.stdout.write('\nAborted. No changes were made.\n');
+    process.stdout.write(`\n${ABORTED_TEXT}`);
     process.exitCode = 1;
     return;
   }
@@ -282,7 +284,7 @@ async function main() {
     Object.keys(overrideSelections).length === 0 &&
     overrideRemovals.length === 0
   ) {
-    process.stdout.write('\nNo changes selected.\n');
+    process.stdout.write(`\n${NO_CHANGES_TEXT}`);
     return;
   }
 
@@ -360,145 +362,19 @@ async function reportInstall(rootDir, overrides, pins, vulns, before = null) {
 }
 
 /**
- * @param {Omit<InstallCheck, 'unmatched'> & Partial<Pick<InstallCheck, 'unmatched'>>} check
- * @param {string | null} npm
- * @param {StaleOverrideApplied[]} staleApplied
- */
-function installText(check, npm, staleApplied) {
-  return [formatInstallCheck(check, { npm }), formatStaleApplied(staleApplied)].filter(Boolean).join('\n');
-}
-
-/**
- * Report an error and fail: as a result document under `--json`, so an agent
- * never has to parse prose, else as a line on stderr.
+ * Agent mode's view of this process (src/agent.js).
  *
- * @param {string} message
- * @param {boolean} json
- * @param {string[]} [problems]  a refused plan's reasons
+ * @returns {AgentIo}
  */
-function fail(message, json, problems) {
-  if (json) {
-    /** @type {ResultDocument} */
-    const doc = problems
-      ? { schema: RESULT_SCHEMA, ok: false, problems }
-      : { schema: RESULT_SCHEMA, ok: false, error: message };
-    process.stdout.write(asciiJson(`${JSON.stringify(doc, null, 2)}\n`));
-  } else {
-    process.stderr.write(problems ? `${message}\n${problems.map((p) => `  ${p}`).join('\n')}\n` : `${message}\n`);
-  }
-  process.exitCode = 1;
-}
-
-/**
- * `nui --json`: print the plan. Writes nothing.
- *
- * @param {string[]} args
- */
-async function runReport(args) {
-  const { workspaces, filter } = parseWorkspaceOptions(args);
-  let project;
-  try {
-    project = await loadProject(process.cwd(), { workspaces, filter });
-  } catch (err) {
-    fail(/** @type {Error} */ (err).message, true);
-    return;
-  }
-  const toggles = resolveToggles({ args, env: process.env, config: project.root.json['upgrade-interactive'] });
-  const ignored = ignoredConfigText(project, toggles, headlessConfigKeys('report'));
-  if (ignored) process.stderr.write(`${INFO} ${ignored}\n`);
-  let text;
-  try {
-    const report = await buildReport(project, { audit: toggles.audit, scope: { workspaces, filter, audit: toggles.audit } });
-    const notes = ignored ? [ignored] : [];
-    const unreachable = formatUnreachableNote(report.unreachable);
-    if (unreachable) process.stderr.write(unreachable);
-    text = stringifyPlan(await reportToPlan(report, { notes }));
-  } catch (err) {
-    fail(/** @type {Error} */ (err).message, true);
-    return;
-  }
-  process.stdout.write(text);
-}
-
-/**
- * `nui --apply <file>`: validate the plan, write it, install, and read the
- * lockfile back. Prints what the TUI path prints, or the result document with
- * `--json`.
- *
- * @param {string[]} args
- * @param {CliArgs} cli
- */
-async function runApply(args, cli) {
-  const { json, dryRun } = cli;
-  const file = /** @type {string} */ (cli.applyFile);
-  // On stderr, so stdout stays the JSON document under --json.
-  const hint = stdinPlanHint(file, process.stdin.isTTY);
-  if (hint) process.stderr.write(hint);
-  let raw;
-  try {
-    raw = decodePlanText(file === '-' ? await readStdin() : await readFile(path.resolve(file)));
-  } catch (err) {
-    fail(`Could not read the plan ${file}: ${/** @type {Error} */ (err).message}`, json);
-    return;
-  }
-  let plan;
-  try {
-    plan = JSON.parse(raw);
-  } catch (err) {
-    fail('The plan was refused.', json, [`It isn't valid JSON: ${/** @type {Error} */ (err).message}`]);
-    return;
-  }
-
-  /** @type {Record<string, boolean>} */
-  let toggles = {};
-  let outcome;
-  try {
-    outcome = await applyPlan(plan, {
-      cwd: process.cwd(),
-      dryRun,
-      installOutput: json ? 'stderr' : 'inherit',
-      install: (project) => {
-        toggles = resolveToggles({ args, env: process.env, config: project.root.json['upgrade-interactive'] });
-        return toggles.install;
-      },
-    });
-  } catch (err) {
-    if (err instanceof PlanError) fail('The plan was refused. Nothing was written.', json, err.problems);
-    else fail(/** @type {Error} */ (err).message, json);
-    return;
-  }
-  const { result, project } = outcome;
-  const note = formatIgnoredConfigNote(project, toggles, headlessConfigKeys('apply', dryRun));
-  if (note) process.stderr.write(note);
-
-  if (json) {
-    process.stdout.write(asciiJson(`${JSON.stringify(result, null, 2)}\n`));
-  } else {
-    for (const w of result.warnings) process.stderr.write(`${INFO} ${w}\n`);
-    const wrote = result.applied.length > 0 || result.overrides.length > 0 || result.removed.length > 0;
-    if (!wrote && result.alreadyPresent.length === 0) {
-      process.stdout.write('No changes in the plan.\n');
-    } else {
-      const applied = result.applied.map(({ path: relPath, ...change }) => ({ ...change, relPath }));
-      process.stdout.write(formatSummary({ ...result, applied, isMonorepo: isMonorepoProject(project) }));
-      if (dryRun) {
-        process.stdout.write(`\n${result.notes.join('\n')}\n`);
-      } else {
-        if (!wrote) process.stdout.write('\nThese pins were already in package.json, so nothing was written.\n');
-        if (!result.install) {
-          process.stdout.write(wrote ? '\nUpdated package.json. Run npm install to apply.\n' : 'Run npm install to apply them.\n');
-        } else if (result.install.code !== 0) {
-          process.stderr.write(formatInstallFailure(result.install.code, wrote));
-        } else if (!result.install.checked) {
-          process.stdout.write(`\n${UNCHECKED_NOTE}\n`);
-        } else {
-          const text = installText(result.install, result.npm, result.install.staleApplied);
-          if (text) process.stdout.write(`\n${text}`);
-        }
-      }
-    }
-  }
-  process.exitCode = exitCodeOf(result);
+function processIo() {
+  return {
+    stdout: (text) => void process.stdout.write(text),
+    stderr: (text) => void process.stderr.write(text),
+    cwd: process.cwd(),
+    env: process.env,
+    stdinIsTTY: Boolean(process.stdin.isTTY),
+    readStdin,
+  };
 }
 
 /** @returns {Promise<Buffer>} */

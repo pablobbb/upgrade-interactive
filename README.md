@@ -10,8 +10,12 @@ upgrade-interactive`. A three-column Current/Range/Latest picker, plus built-in
 **vulnerability warnings** and one-key npm **`overrides`**.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/pablobbb/upgrade-interactive/main/assets/screenshot.png" alt="upgrade-interactive showing the three-column Current/Range/Latest picker, with version-diff coloring, a vulnerability warning, and override sections" width="100%">
+  <img src="https://raw.githubusercontent.com/pablobbb/upgrade-interactive/main/assets/screenshot.png" alt="upgrade-interactive showing the three-column Current/Range/Latest picker, with version-diff coloring, vulnerability warnings, and override sections" width="100%">
 </p>
+
+**[Try it in your browser](https://pablobbb.github.io/upgrade-interactive/):** the
+project site runs the real picker, and the `--json` / `--apply` round trip for
+scripts and agents, on a demo project.
 
 ## Install / run
 

@@ -36,7 +36,18 @@ export async function loadInstalledVersions(cwd) {
   } catch {
     return null;
   }
+  return parseLockfile(raw);
+}
 
+/**
+ * The installed tree from a lockfile's text: the part of
+ * `loadInstalledVersions` that needs no file system, for a caller that already
+ * holds the text (the site's live demo).
+ *
+ * @param {string} raw
+ * @returns {InstalledTree | null}
+ */
+export function parseLockfile(raw) {
   let json;
   try {
     json = JSON.parse(raw);

@@ -52,6 +52,20 @@ and update the page in the same release, before tagging. The page deploys from
 changes nothing the page says, state that in your summary instead of silently
 skipping the check.
 
+The page's live demos are real code bundled from `src/` by
+`scripts/build-site.mjs` with browser shims (`site/demo/shims/`, including an
+in-memory file system), running on `site/demo/project.json` and `registry.json`
+through `site/demo/data.js`: the TUI demo is `App` (`site/demo/main.js`), the
+Agent / CI demo is `src/agent.js`'s `runReport` / `runApply`, the same functions
+`--json` and `--apply` run (`site/demo/agent.js`). Pages rebuilds them on each
+release's `package.json` bump, not on `src/` changes. A change to `App`'s props,
+the `loadSuggestions` / `runAudit` injection points, `src/agent.js`, or anything
+`data.js` calls must keep the demos working. `test/unit/demo-fixture.test.mjs`,
+`test/unit/agent-demo.test.mjs` and the CI `site` job (`npm run build:site`,
+then `npm run check:site`) catch it. The README screenshot is drawn from the same
+project and opening keys (generate-screenshot skill), so when the demo's first
+frame changes, regenerate it in the same commit.
+
 ## Naming docs in `docs/`
 
 `docs/` holds point-in-time records — spikes, field reports — each true of the

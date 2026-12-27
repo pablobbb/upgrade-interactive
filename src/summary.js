@@ -177,6 +177,11 @@ export function formatInstallFailure(code, wrote) {
     : `npm install failed with exit code ${code}.${then} it again once the error is fixed.\n`;
 }
 
+// How an interactive run ends when nothing is written. Shared with the site's
+// live demo, which ends its runs the same way.
+export const ABORTED_TEXT = 'Aborted. No changes were made.\n';
+export const NO_CHANGES_TEXT = 'No changes selected.\n';
+
 export const STDIN_PLAN_HINT = 'Reading the plan from stdin: paste it, then press Ctrl+D (Ctrl+Z then Enter on Windows).';
 
 /**
@@ -417,4 +422,16 @@ export function formatStaleApplied(applied) {
     s += `  ${target}  pins ${a.pin}: on ${a.after} ${a.after === 1 ? 'copy' : 'copies'} now, ${a.before} before\n`;
   }
   return `${s}If that's not what you want, bump or delete ${applied.length === 1 ? 'that pin' : 'those pins'} in package.json.\n`;
+}
+
+/**
+ * What the run reports after `npm install`: the pins that didn't land, then the
+ * older overrides the install acted on. '' when there's nothing to say.
+ *
+ * @param {Omit<InstallCheck, 'unmatched'> & Partial<Pick<InstallCheck, 'unmatched'>>} check
+ * @param {string | null} npm
+ * @param {StaleOverrideApplied[]} staleApplied
+ */
+export function installText(check, npm, staleApplied) {
+  return [formatInstallCheck(check, { npm }), formatStaleApplied(staleApplied)].filter(Boolean).join('\n');
 }

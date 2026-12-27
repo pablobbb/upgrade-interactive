@@ -128,9 +128,62 @@
     figure.shot img {
       display: block; width: 100%; height: auto;
       border-radius: 12px; box-shadow: var(--shadow);
-      aspect-ratio: 1870 / 1144;
+      aspect-ratio: 1870 / 1224;
       background: #1b1b26;
     }
+
+    /* The live demo (site/demo/main.js) swaps in for the screenshot once it shows
+       the same screen. Sizes scale with --s, which is 1 at the screenshot's 935px
+       width; the terminal colours and font come from site/demo/ansi.js. */
+    .term {
+      --s: 1;
+      position: relative;
+      border-radius: 12px; box-shadow: var(--shadow);
+      background: var(--t-bg); color: var(--t-fg);
+    }
+    .term:focus-within { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .term-bar {
+      position: relative; display: flex; align-items: center; justify-content: center;
+      height: calc(var(--s) * 34px); border-radius: 12px 12px 0 0; background: var(--t-bar);
+    }
+    .term-bar i {
+      position: absolute; top: calc(var(--s) * 11px);
+      width: calc(var(--s) * 12px); height: calc(var(--s) * 12px); border-radius: 50%;
+    }
+    .term-bar i:nth-child(1) { left: calc(var(--s) * 14px); background: #f7768e; }
+    .term-bar i:nth-child(2) { left: calc(var(--s) * 34px); background: #e0af68; }
+    .term-bar i:nth-child(3) { left: calc(var(--s) * 54px); background: #9ece6a; }
+    .term-bar span { font: calc(var(--s) * 12.5px) var(--t-font); color: var(--t-dim); }
+    .term-screen {
+      margin: 0; overflow: hidden; white-space: pre; cursor: text; outline: none;
+      padding: calc(var(--s) * 3.5px) calc(var(--s) * 13px) calc(var(--s) * 34.5px) calc(var(--s) * 22px);
+      font-family: var(--t-font); line-height: calc(var(--s) * 20px);
+    }
+    /* Exactly one cell of layout per non-ASCII glyph, whatever font draws it. The
+       glyph may paint past the cell: box-drawing characters overhang to join up. */
+    .term-screen .g { display: inline-block; width: 1ch; vertical-align: top; }
+    .term-screen a { color: inherit; text-decoration: none; }
+    .term-screen a:hover { text-decoration: underline; }
+    .term-hint {
+      position: absolute; right: calc(var(--s) * 14px); bottom: calc(var(--s) * 10px); margin: 0;
+      padding: 0.2rem 0.65rem; border-radius: 999px; pointer-events: none;
+      font: 500 0.8rem var(--sans); background: var(--t-bar); color: var(--t-dim);
+    }
+    .term:focus-within .term-hint { display: none; }
+    .term-keys { display: none; flex-wrap: wrap; gap: 0.4rem; margin-top: 1rem; }
+    .term-keys button {
+      min-width: 2.75rem; min-height: 2.75rem; padding: 0 0.7rem; cursor: pointer;
+      font: 600 0.95rem var(--mono); color: var(--cyan); background: var(--bg-raised);
+      border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 8px;
+    }
+    .on-touch { display: none; }
+    @media (pointer: coarse) {
+      [data-demo="ready"] .term-keys { display: flex; }
+      .term-hint, .on-pointer { display: none; }
+      .on-touch { display: inline; }
+    }
+    figure.shot figcaption { display: none; margin-top: 1rem; font-size: 0.9rem; color: var(--muted); }
+    [data-demo="ready"] figure.shot figcaption { display: block; }
 
     /* The plan round trip, as text an agent can read and a person can copy */
     figure.cmd { margin-top: 0; margin-bottom: 5rem; }
@@ -141,6 +194,49 @@
     }
     figure.cmd .c { color: var(--muted); }
     figure.cmd .p::before { content: "$ "; color: var(--muted); }
+
+    /* The same round trip, runnable (site/demo/agent.js). It replaces the static
+       block once loaded; the static text stays in the HTML for agents. */
+    [data-agent-demo="ready"] figure.cmd > pre { display: none; }
+    .agent-demo {
+      padding: 1.25rem 1.5rem; border: 1px solid var(--line); border-radius: 12px;
+      background: var(--bg-raised); box-shadow: var(--shadow);
+      font: 500 0.95rem/1.75 var(--mono);
+    }
+    .agent-step + .agent-step, .agent-plan + .agent-step { margin-top: 1rem; }
+    .agent-step .c { margin: 0; color: var(--muted); }
+    .agent-line { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+    .agent-line code { min-width: 0; overflow-wrap: anywhere; }
+    .agent-line code::before { content: "$ "; color: var(--muted); }
+    .agent-demo button {
+      flex: none; cursor: pointer; font: 600 0.8rem var(--sans); color: var(--cyan);
+      background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 0.3rem 0.75rem;
+    }
+    .agent-demo button:hover:not(:disabled) { border-color: var(--accent); }
+    .agent-demo button:disabled { cursor: progress; opacity: 0.6; }
+    .agent-out, .agent-editor {
+      display: block; width: 100%; margin: 0.6rem 0 0; padding: 0.75rem 1rem;
+      border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text);
+      font: 500 0.8rem/1.55 var(--mono); white-space: pre; overflow: auto;
+    }
+    .agent-out { max-height: 24rem; }
+    .agent-out[hidden], .agent-plan[hidden] { display: none; }
+    .agent-out .err, .agent-out .note, .agent-out .exit { color: var(--muted); }
+    .agent-out .exit.bad { color: var(--pink); }
+    .agent-out .add { color: var(--green); }
+    .agent-out .del { color: var(--pink); }
+    .agent-plan { margin-top: 1rem; }
+    .agent-edits { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.6rem; color: var(--muted); font-size: 0.85rem; }
+    .agent-plan-name { color: var(--text); font-weight: 600; margin-right: 0.4rem; }
+    .agent-editor { height: 18rem; resize: vertical; }
+    .agent-plan-note { display: block; min-height: 1.4em; color: var(--muted); font-size: 0.8rem; }
+    .agent-tools {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem;
+      margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line);
+      font: 400 0.9rem var(--sans); color: var(--muted);
+    }
+    .agent-tools label { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; }
+    figure.cmd figcaption { margin-top: 1rem; font-size: 0.9rem; color: var(--muted); }
 
     /* Keys-as-features */
     section h2 {
@@ -218,8 +314,8 @@
 
     <div class="view view-human">
     <figure class="shot wrap">
-      <img src="screenshot.png" width="1870" height="1144"
-           alt="upgrade-interactive in a terminal: packages listed with Current, Range and Latest columns, a high-severity advisory under axios, a minimist row offering an override from 1.2.5 to 1.2.6, and an unused override for glob-parent.">
+      <img src="screenshot.png" width="1870" height="1224"
+           alt="upgrade-interactive in a terminal: packages listed with Current, Range and Latest columns, advisories under axios and vitest, a minimist row offering an override from 1.2.5 to 1.2.6, and an unused override for glob-parent.">
     </figure>
 
     <section class="wrap" aria-labelledby="how">
@@ -374,6 +470,24 @@
       window.addEventListener('hashchange', fromHash);
       fromHash();
     })();
+  </script>
+
+  <!-- The live demos: the TUI replaces the screenshot, and the runnable round
+       trip replaces the agent view's commands. Each loads as its figure nears the
+       screen, so a view that isn't shown never fetches its demo, and if one can't
+       load or start, the static figure simply stays. demo.js and agent-demo.js
+       are built by scripts/build-site.mjs; they don't exist in site/ itself. -->
+  <script type="module">
+    [['figure.shot', './demo.js'], ['figure.cmd', './agent-demo.js']].forEach(function (pair) {
+      var figure = document.querySelector(pair[0]);
+      if (!figure || !('IntersectionObserver' in window)) return;
+      var seen = new IntersectionObserver(function (entries) {
+        if (!entries.some(function (e) { return e.isIntersecting; })) return;
+        seen.disconnect();
+        import(pair[1]).catch(function (err) { console.warn('upgrade-interactive demo unavailable:', err); });
+      }, { rootMargin: '400px 0px' });
+      seen.observe(figure);
+    });
   </script>
 </body>
 </html>
