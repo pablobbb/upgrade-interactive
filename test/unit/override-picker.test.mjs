@@ -60,7 +60,7 @@ describe('OverridePicker — a pin past declared majors', () => {
 
     assert.match(text, /▲ 11\.0\.1 is outside the declared major of 3 dependents, such as eslint-plugin-react \^3\.1\.2/);
     assert.match(text, /2 are already safe and would move too: eslint-plugin-react and readdir-glob/);
-    assert.match(text, /To leave those alone, pin "minimatch@>=7" by hand instead \(README, Notes\)/);
+    assert.match(text, /To leave those alone, add "minimatch@>=7": "11\.0\.1" to overrides by hand/);
   });
 
   // fast-uri in the field report: 3.1.9 is in range, 4.2.3 is not.

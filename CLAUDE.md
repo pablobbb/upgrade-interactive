@@ -23,23 +23,38 @@ This applies to every task, not just "feature work". Concretely:
 
 - New/changed/removed behavior, flags, env vars (`NUI_*`), keybindings, or
   `package.json` config options → update the matching README section
-  (**Flags**, **Controls**, **What it does**).
+  (**Flags**, **Controls**, **What it does**, **Workspaces**, **Scripts and AI
+  agents**).
 - Changes to version-suggestion logic (`src/semver-suggest.js`) or
   audit/override behavior → update **What it does**.
-- Deliberate divergences — from yarn, or from what npm itself would do — must be
-  written down, not left in a code comment: workspace-specific ones in
-  **Workspaces**, everything else in **Notes**. A comment claiming "documented in
-  the README" is a bug if the README doesn't say it.
+- The README is the front door, and agents read it from the installed package,
+  so it must say clearly how the tool works, the plan round trip above all.
+  Exhaustive detail (every plan field, refusal and warning) belongs in `--help`,
+  which always matches the installed version: the README points there rather
+  than repeating it. Never move something agents rely on to the site alone.
+- Write down only what the tool can't tell the user itself. A reason the row or
+  the post-install report already shows needs no README line, and neither does
+  unfinished work.
 - The CLI `--help` text in `src/cli.js` and the README must never disagree —
-  if you touch one, check the other.
+  if you touch one, check the other. `test/unit/docs-sync.test.mjs` checks their
+  flags and exit codes.
 - `site/index.html` (the GitHub Pages landing page) summarizes the README: the
   install command, Node floor, supported OSes, keybindings and what each key
   does. If a change touches any of those, update the page too. Keep it a
-  summary that links to the README, never a second copy of Flags, Workspaces
-  or Notes.
+  summary that links to the README, never a second copy of Flags or Workspaces.
 - If a change genuinely has no user-visible effect (pure refactor,
   test-only), state that explicitly in your summary instead of silently
   skipping the README check.
+
+Where each fact lives, and the copies that must match it:
+
+| Fact | Source of truth | Copies that must match |
+| --- | --- | --- |
+| Flags, `NUI_*` env vars, config block | `--help` (`src/cli.js`) | README **Flags**, **Workspaces** |
+| Plan fields, refusals, warnings, exit codes | `--help` | README **Scripts and AI agents**; site Agent / CI view |
+| Keybindings | README **Controls** | `--help` Controls; site **How it works** |
+| Install command, Node floor, OSes | `package.json` `engines`, the CI matrix | README **Quick start**; site hero |
+| Tagline; yarn gets a credit only, no comparisons | README intro | `--help` first line; `package.json` description; site hero, meta tags, footer |
 
 Do not end a task with the README describing behavior the code no longer has.
 

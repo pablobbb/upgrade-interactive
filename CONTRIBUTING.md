@@ -68,13 +68,17 @@ This is the project's one hard rule, and it is not limited to feature work. See
 
 - New/changed/removed behavior, flags, env vars (`NUI_*`), keybindings, or
   `package.json` config options → update the matching README section
-  (**Flags**, **Controls**, **What it does**).
+  (**Flags**, **Controls**, **What it does**, **Workspaces**, **Scripts and AI
+  agents**).
 - The CLI `--help` text in `src/cli.js` and the README must never disagree.
-- Deliberate divergences — from yarn, or from what npm itself would do — go in
-  the README (**Workspaces** or **Notes**), not in a code comment. A comment
-  claiming "documented in the README" is a bug if the README doesn't say it.
+  `--help` holds every detail of the plan; the README explains the round trip
+  and points there.
+- Write down only what the tool can't tell the user itself: a reason the row or
+  the post-install report already shows needs no README line.
 - If a change genuinely has no user-visible effect, say so explicitly in the PR
   description rather than skipping the check silently.
+
+CLAUDE.md has a table of where each fact lives and which copies must match it.
 
 ## Tests
 

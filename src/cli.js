@@ -38,8 +38,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HELP = `
 upgrade-interactive (nui)
 
-An interactive dependency upgrader for npm projects, inspired by yarn's
-"upgrade-interactive" (Yarn Berry / Yarn 4).
+Upgrade npm dependencies without leaving the keyboard, or from a script, an
+agent or CI. Inspired by yarn upgrade-interactive.
 
 Usage
   $ npx upgrade-interactive [options]
@@ -97,7 +97,7 @@ Scripts and AI agents
                                       that is null isn't offered. "range" is the
                                       newest version the range allows; for an
                                       exact version, the newest a ^ range would
-                                      allow, as yarn does
+                                      allow
     vulnerabilities[].apply           true writes the pin o would stage, with
     vulnerabilities[].version         one of versions[] (fix "global"), or
     ...dependents[].version           one of that dependent's candidates[] (fix

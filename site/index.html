@@ -10,9 +10,9 @@
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>upgrade-interactive</title>
-  <meta name="description" content="An interactive dependency upgrader for npm, inspired by yarn upgrade-interactive, with vulnerability warnings, one-key npm overrides, and a JSON plan for scripts, CI and AI agents.">
+  <meta name="description" content="Upgrade npm dependencies without leaving the keyboard, or from a script, an agent or CI: pick versions from a Current / Range / Latest table, see vulnerabilities, and pin safe versions with one-key npm overrides.">
   <meta property="og:title" content="upgrade-interactive">
-  <meta property="og:description" content="Pick npm upgrades from a Current / Range / Latest table, see vulnerabilities, and pin safe versions with one key, or drive it with a JSON plan for scripts, CI and AI agents.">
+  <meta property="og:description" content="Upgrade npm dependencies without leaving the keyboard, or from a script, an agent or CI. Pick versions from a Current / Range / Latest table, see vulnerabilities, and pin safe versions with one key.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://raw.githubusercontent.com/pablobbb/upgrade-interactive/main/assets/screenshot.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -300,8 +300,8 @@
       </div>
       <h1>Upgrade npm dependencies <em id="clause">without leaving the keyboard.</em></h1>
       <p class="lede">
-        Choose a version for each package from a Current / Range / Latest table, like
-        <code>yarn upgrade-interactive</code>. It also shows <strong>vulnerabilities</strong>
+        Choose a version for each package from a Current / Range / Latest table. It also
+        shows <strong>vulnerabilities</strong>
         and pins safe versions with npm <strong><code>overrides</code></strong>, one key per fix.
         Scripts, CI and AI agents get the same choices as a <strong>JSON plan</strong> to edit and apply.
       </p>
@@ -413,13 +413,12 @@
     <section class="ref wrap" aria-labelledby="ref">
       <h2 id="ref">Reference</h2>
       <p>Works across npm workspaces from any directory in the repo. Flags, environment variables, the
-        <code>package.json</code> config block, the JSON plan for scripts and agents, and the cases where it does
-        something different from npm or yarn are all in the README.</p>
+        <code>package.json</code> config block and the JSON plan for scripts and agents are in the README, and
+        <code>nui --help</code> has every detail for the version you have installed.</p>
       <ul>
         <li><a href="https://github.com/pablobbb/upgrade-interactive#flags">Flags &amp; config</a></li>
         <li><a href="https://github.com/pablobbb/upgrade-interactive#workspaces">Workspaces</a></li>
         <li><a href="https://github.com/pablobbb/upgrade-interactive#scripts-and-ai-agents">Scripts &amp; agents</a></li>
-        <li><a href="https://github.com/pablobbb/upgrade-interactive#notes">Notes</a></li>
         <li><a href="https://github.com/pablobbb/upgrade-interactive/blob/main/CHANGELOG.md">Changelog</a></li>
       </ul>
     </section>
@@ -427,7 +426,7 @@
 
   <footer>
     <div class="wrap">
-      <span>MIT licensed</span>
+      <span>MIT licensed · Inspired by <code>yarn upgrade-interactive</code></span>
       <a href="https://github.com/pablobbb/upgrade-interactive/issues">Report an issue</a>
     </div>
   </footer>

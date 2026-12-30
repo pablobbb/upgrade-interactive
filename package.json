@@ -1,7 +1,7 @@
 {
   "name": "upgrade-interactive",
   "version": "2.4.0",
-  "description": "An interactive dependency upgrader for npm projects, inspired by `yarn upgrade-interactive` (Yarn Berry / Yarn 4), with built-in vulnerability warnings.",
+  "description": "Upgrade npm dependencies without leaving the keyboard, or from a script, an agent or CI: pick versions, see vulnerabilities, pin safe versions with npm overrides. Inspired by yarn upgrade-interactive.",
   "type": "module",
   "bin": {
     "upgrade-interactive": "src/cli.js",
