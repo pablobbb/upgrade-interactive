@@ -1,7 +1,7 @@
 {
   "name": "upgrade-interactive",
   "version": "2.4.0",
-  "description": "Upgrade npm dependencies without leaving the keyboard, or from a script, an agent or CI: pick versions, see vulnerabilities, pin safe versions with npm overrides. Inspired by yarn upgrade-interactive.",
+  "description": "Interactive npm dependency upgrader, from the keyboard or from scripts, CI and AI agents: pick versions, see vulnerabilities, and pin safe versions with npm overrides, across workspaces. Inspired by yarn upgrade-interactive.",
   "type": "module",
   "bin": {
     "upgrade-interactive": "src/cli.js",
@@ -35,16 +35,16 @@
   ],
   "keywords": [
     "npm",
-    "yarn",
     "upgrade-interactive",
     "upgrade",
     "update",
+    "interactive",
     "dependencies",
     "devdependencies",
     "outdated",
     "npm-outdated",
+    "npm-update",
     "dependency-management",
-    "package-manager",
     "semver",
     "vulnerability",
     "vulnerabilities",
@@ -52,10 +52,15 @@
     "npm-audit",
     "security",
     "overrides",
+    "npm-overrides",
+    "workspaces",
+    "monorepo",
     "cli",
     "tui",
     "terminal",
-    "interactive"
+    "ci",
+    "ai-agent",
+    "automation"
   ],
   "license": "MIT",
   "dependencies": {

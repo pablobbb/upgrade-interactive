@@ -54,7 +54,9 @@ Where each fact lives, and the copies that must match it:
 | Plan fields, refusals, warnings, exit codes | `--help` | README **Scripts and AI agents**; site Agent / CI view |
 | Keybindings | README **Controls** | `--help` Controls; site **How it works** |
 | Install command, Node floor, OSes | `package.json` `engines`, the CI matrix | README **Quick start**; site hero |
-| Tagline; yarn gets a credit only, no comparisons | README intro | `--help` first line; `package.json` description; site hero, meta tags, footer |
+| Tagline | README intro | `--help` first line; site hero, meta tags |
+| yarn: a credit only, no comparisons | README intro | `--help` first line; `package.json` description. Not on the site |
+| npm search terms | `package.json` `description`, `keywords` | Keep in step with **What it does**; no `yarn` keyword, since it doesn't work with yarn projects |
 
 Do not end a task with the README describing behavior the code no longer has.
 
