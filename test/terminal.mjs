@@ -46,12 +46,19 @@ export async function startNui(cwd, args = [], { cols = 100, rows = 40, env = {}
   // The terminal's environment is this process's plus `env`. The .tool-versions
   // a staged project carries needs ASDF_NODEJS_VERSION to find npm under asdf.
   // `npm test -s` exports npm_config_loglevel=silent, which would mute the
-  // install's output these tests read: put npm's default back.
+  // install's output these tests read: put npm's default back. CI runners set
+  // CI, and Ink then draws nothing until the app exits (is-in-ci): CI=false
+  // gives the TUI the terminal a person would run it in.
   await terminal.run(process.execPath, [RUNNER, ...args], {
     cwd,
     cols,
     rows,
-    env: { ASDF_NODEJS_VERSION: process.versions.node, npm_config_loglevel: 'notice', ...env },
+    env: {
+      ASDF_NODEJS_VERSION: process.versions.node,
+      npm_config_loglevel: 'notice',
+      CI: 'false',
+      ...env,
+    },
   });
   return terminal;
 }
