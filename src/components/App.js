@@ -376,8 +376,12 @@ export function App({
     [navKeyStr] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
+  // Subscribed for as long as the list is up, even while a picker has the keys.
+  // Ink turns raw mode off whenever no useInput is active, and on Windows that
+  // switch, between this handler and the picker's, lost the next key.
   useInput(
     (input, key) => {
+      if (override != null) return;
       if ((key.ctrl && input === 'c') || key.escape) {
         onAbort();
         exit();
@@ -412,8 +416,7 @@ export function App({
         onSubmit(selections, overrideSpecs, removals, auditState ? auditState.vulns : null);
         exit();
       }
-    },
-    { isActive: override == null }
+    }
   );
 
   const auditDone = !audit || auditState !== null;

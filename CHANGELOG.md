@@ -29,6 +29,15 @@
   from a terminal, including `o` then Enter writing exactly what `--apply` writes
   for the same fix.
 
+### Fixed
+
+- **`--apply -` stops reading on Ctrl+Z then Enter on Windows**, as its hint
+  says. A Windows console passes Ctrl+Z through as a character, so the run
+  waited for the plan forever.
+- **Enter submits right after the override picker closes on Windows.** Ink
+  took the console out of raw mode and back between the picker and the list,
+  and the next key was lost, so the list ignored Enter.
+
 ## 2.4.0 — 2026-12-24
 
 ### Added
