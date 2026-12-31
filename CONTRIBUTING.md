@@ -97,6 +97,7 @@ from a terminal. Each is a short story built on the helpers in
 const t = await startNui(dir, ['--no-install']);
 await rowsLoaded(t, 'left-pad');            // suggestions and the audit are in
 await t.press('Right');
+await t.getByText('● 1.3.0').wait();        // the pick is drawn before Enter
 await t.press('Enter');
 assert.equal(await exitCodeOf(t), 0);
 assert.match(await screenOf(t), /Updated package\.json/);

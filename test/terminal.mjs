@@ -18,6 +18,7 @@ const RESULTS = fileURLToPath(new URL('../test-results/', import.meta.url));
 
 /** What test/nui-exit.mjs prints after nui exits, followed by the code and `]`. */
 export const EXIT_MARK = '[nui exited: ';
+const EXIT_LINE = new RegExp(`${EXIT_MARK.replace(/[[\]()]/g, '\\$&')}(\\S+?)\\]`);
 
 export const E2E_SKIP = Number(process.versions.node.split('.')[0]) < 20 ? 'tui-test needs Node 20 or newer' : false;
 
@@ -133,10 +134,14 @@ export async function waitForScreen(terminal, predicate, { timeout = 10000, full
  * @returns {Promise<number | string>}
  */
 export async function exitCodeOf(terminal, timeout = LIVE) {
-  await terminal.getByText(EXIT_MARK, { full: true }).wait({ timeout });
-  const text = await screenOf(terminal);
-  const marks = [...text.matchAll(/\[nui exited: (\S+?)\]/g)];
-  const value = marks[marks.length - 1][1];
+  // The whole mark, code and `]` included: its start can be drawn before the rest.
+  const lines = await waitForScreen(terminal, (ls) => ls.some((line) => EXIT_LINE.test(line)), {
+    timeout,
+    full: true,
+    label: `"${EXIT_MARK}…]"`,
+  });
+  let value = '';
+  for (const line of lines) value = line.match(EXIT_LINE)?.[1] ?? value;
   return /^\d+$/.test(value) ? Number(value) : value;
 }
 

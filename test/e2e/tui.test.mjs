@@ -163,13 +163,12 @@ describe('the TUI in a terminal', { skip: E2E_SKIP }, () => {
 
     await t.resize(60, 30);
 
-    // One header and no line past the new width: a redraw that misjudged what
-    // the narrower terminal rewrapped leaves stale copies behind.
-    const lines = await waitForScreen(
-      t,
-      (ls) => ls.filter((l) => l.includes('Pick the packages')).length === 1 && ls.every((l) => l.length <= 60),
-      { label: 'a clean redraw at 60 columns' }
-    );
+    // One header: a redraw that misjudged what the narrower terminal rewrapped
+    // leaves stale copies behind. (Line length can't show it: tui-test reads a
+    // wrapped line back as rows of at most the terminal's width.)
+    const lines = await waitForScreen(t, (ls) => ls.filter((l) => l.includes('Pick the packages')).length === 1, {
+      label: 'a clean redraw at 60 columns',
+    });
     assert.ok(lines.some((l) => l.includes('left-pad')), lines.join('\n'));
   });
 });

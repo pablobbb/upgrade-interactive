@@ -37,6 +37,8 @@
 - **Enter submits right after the override picker closes on Windows.** Ink
   took the console out of raw mode and back between the picker and the list,
   and the next key was lost, so the list ignored Enter.
+- **Ctrl+C aborts from inside the override picker too**, as Controls says. It
+  did nothing until Esc had closed the picker.
 
 ## 2.4.0 — 2026-12-24
 

@@ -16,6 +16,12 @@ const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 process.on('SIGINT', () => {});
 
 const child = spawn(process.execPath, [CLI, ...process.argv.slice(2)], { stdio: 'inherit' });
+// A nui that never started still gets a mark, so the test fails on the cause
+// rather than waiting out its timeout.
+child.on('error', (err) => {
+  process.stdout.write(`\nCouldn't start nui: ${err.message}\n${EXIT_MARK}${/** @type {NodeJS.ErrnoException} */ (err).code ?? 'error'}]\n`);
+  process.exitCode = 1;
+});
 child.on('exit', (code, signal) => {
   process.stdout.write(`\n${EXIT_MARK}${code ?? signal}]\n`);
   process.exitCode = code ?? 1;
