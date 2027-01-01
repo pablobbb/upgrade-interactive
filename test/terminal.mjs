@@ -112,15 +112,29 @@ export function lastLineIndex(lines, predicate) {
  * trimmed); for conditions a locator can't express. Throws with the screen on
  * timeout.
  *
+ * A read can catch a frame half drawn: Ink erases the old one and writes the
+ * new one from the top, and on a slow runner the terminal gets it in pieces. The
+ * cursor, or a row, is then missing for a moment. `settled` also waits for the
+ * screen to read the same twice in a row; use it when the predicate is about
+ * something being absent or different, which a half-drawn frame satisfies.
+ *
  * @param {TuiTest} terminal
  * @param {(lines: string[]) => boolean} predicate
- * @param {{ timeout?: number, full?: boolean, label?: string }} [options]
+ * @param {{ timeout?: number, full?: boolean, settled?: boolean, label?: string }} [options]
  */
-export async function waitForScreen(terminal, predicate, { timeout = 10000, full = false, label = 'the screen' } = {}) {
+export async function waitForScreen(
+  terminal,
+  predicate,
+  { timeout = 10000, full = false, settled = false, label = 'the screen' } = {}
+) {
   const deadline = Date.now() + timeout;
+  /** @type {string | null} */
+  let previous = null;
   for (;;) {
-    const lines = (await terminal.text({ full })).split('\n').map((line) => line.trimEnd());
-    if (predicate(lines)) return lines;
+    const text = await terminal.text({ full });
+    const lines = text.split('\n').map((line) => line.trimEnd());
+    if (predicate(lines) && (!settled || text === previous)) return lines;
+    previous = text;
     if (Date.now() > deadline) throw new Error(`timed out after ${timeout}ms waiting for ${label}:\n${lines.join('\n')}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -153,8 +167,11 @@ export async function exitCodeOf(terminal, timeout = LIVE) {
  * @param {string} firstRow  text a loaded row shows
  */
 export async function rowsLoaded(terminal, firstRow) {
-  await terminal.getByText(firstRow).wait({ timeout: LIVE });
-  await terminal.getByText('Loading...').wait({ state: 'hidden', timeout: LIVE });
+  await waitForScreen(
+    terminal,
+    (lines) => lines.some((line) => line.includes(firstRow)) && !lines.some((line) => line.includes('Loading...')),
+    { timeout: LIVE, settled: true, label: `"${firstRow}" and nothing left loading` }
+  );
 }
 
 /**
@@ -165,12 +182,14 @@ export async function rowsLoaded(terminal, firstRow) {
  */
 export async function selectRow(terminal, name) {
   const cursorLine = (/** @type {string[]} */ lines) => lines.find((line) => line.includes('❯')) ?? '';
-  let cursor = cursorLine(await waitForScreen(terminal, (lines) => cursorLine(lines) !== '', { label: 'the cursor' }));
+  // Settled, and with a cursor: taking a half-drawn frame for the cursor having
+  // moved presses Down once too often, and the next key acts on the wrong row.
+  const cursorAfter = async (/** @type {string} */ from, /** @type {string} */ label) =>
+    cursorLine(await waitForScreen(terminal, (lines) => !['', from].includes(cursorLine(lines)), { settled: true, label }));
+  let cursor = await cursorAfter('', 'the cursor');
   for (let i = 0; i < 50 && !cursor.includes(name); i++) {
     await terminal.press('Down');
-    const from = cursor;
-    // The cursor moves on the next frame.
-    cursor = cursorLine(await waitForScreen(terminal, (lines) => cursorLine(lines) !== from, { label: `the cursor to leave "${from.trim()}"` }));
+    cursor = await cursorAfter(cursor, `the cursor to leave "${cursor.trim()}"`);
   }
   if (!cursor.includes(name)) throw new Error(`no row for ${name} under the cursor:\n${await screenOf(terminal)}`);
 }

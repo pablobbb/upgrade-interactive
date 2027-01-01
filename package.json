@@ -1,6 +1,6 @@
 {
   "name": "upgrade-interactive",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Interactive npm dependency upgrader, from the keyboard or from scripts, CI and AI agents: pick versions, see vulnerabilities, and pin safe versions with npm overrides, across workspaces. Inspired by yarn upgrade-interactive.",
   "type": "module",
   "bin": {
