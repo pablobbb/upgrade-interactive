@@ -30,3 +30,6 @@ coverage/
 
 # The assembled GitHub Pages site (npm run build:site)
 _site/
+
+# tui-test traces from failing end-to-end runs (test/terminal.mjs)
+test-results/

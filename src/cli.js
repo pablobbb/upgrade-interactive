@@ -10,6 +10,7 @@ import { loadProject, applyProject } from './package-file.js';
 import { loadInstalledVersions } from './lockfile.js';
 import { resolveToggles, parseWorkspaceOptions, parseCliArgs } from './flags.js';
 import { runNpm } from './npm.js';
+import { readInput } from './stdin.js';
 import { inspectInstall } from './plan.js';
 import { fail, runReport, runApply } from './agent.js';
 import {
@@ -378,11 +379,8 @@ function processIo() {
 }
 
 /** @returns {Promise<Buffer>} */
-async function readStdin() {
-  /** @type {Buffer[]} */
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  return Buffer.concat(chunks);
+function readStdin() {
+  return readInput(process.stdin);
 }
 
 /**

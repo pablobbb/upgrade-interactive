@@ -4,7 +4,9 @@ Interactive dependency upgrader for npm projects (Ink/React TUI), inspired by
 `yarn upgrade-interactive`, with vulnerability warnings and npm `overrides`
 support. Source lives in `src/`, unit tests in `test/unit/` (`npm run test:unit`),
 integration tests in `test/integration/` plus the TUI smoke test
-`test/app.test.mjs` (`npm run test:integration`). `npm test` runs both.
+`test/app.test.mjs` (`npm run test:integration`), and end-to-end tests that run
+the real binary in a real terminal in `test/e2e/` (`npm run test:e2e`, Node 20+,
+helpers in `test/terminal.mjs`). `npm test` runs all three.
 
 Types are JSDoc in the `.js` sources, checked by `tsc` under `strict` with no
 build step (`npm run typecheck`, also a CI job). Shapes shared between modules
@@ -14,7 +16,8 @@ goes through a helper in `test/typed-fixtures.mjs` rather than a cast.
 `test/app.test.mjs` drives the real TUI, and parts of it hit the live registry.
 Never gate an assertion on a fixed `wait(ms)` there — poll with `waitForFrame` /
 `rowsLoaded`, and inject `loadSuggestions` / `runAudit` when the *ordering* of
-those two is what's under test.
+those two is what's under test. The same goes for `test/e2e/`: wait with a
+locator's `expect`/`wait`, `waitForScreen` or `exitCodeOf`.
 
 ## Keep the README in sync — every change
 

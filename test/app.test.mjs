@@ -383,6 +383,61 @@ async function testOverrideFlow() {
   assert(vulnsSubmitted === audit.vulns, 'onSubmit also hands back the audit the session showed');
 }
 
+// While a picker is open, Esc and Enter are the picker's, and Ctrl+C still
+// aborts. Raw mode stays on throughout: Ink turns it off when no useInput is
+// active, and on Windows that switch, as the keys passed from the list to the
+// picker and back, lost the next key (test/e2e/tui.test.mjs runs it there).
+async function testPickerKeys() {
+  /** @type {InputDescriptor[]} */
+  const descriptors = [{ name: 'chalk', range: '^4.0.0', field: 'dependencies' }];
+  let submitted = false;
+  let aborted = false;
+  const { stdin, lastFrame, unmount } = render(
+    e(App, {
+      descriptors,
+      audit: true,
+      section: true,
+      runAudit: async () => fakeAudit(),
+      onSubmit: () => {
+        submitted = true;
+      },
+      onAbort: () => {
+        aborted = true;
+      },
+    })
+  );
+  const pickerOpen = () => lastFrame().includes('<enter> apply');
+  // A write here draws the next frame at once, before the effects that move the
+  // keys between the list and the picker have run; act runs them too.
+  const press = (/** @type {string} */ keys) => React.act(async () => void stdin.write(keys));
+
+  await rowsLoaded(lastFrame, 'chalk to load');
+  let rawModeOff = 0;
+  // ink-testing-library types setRawMode with no parameters; Ink passes one.
+  /** @param {...unknown} args */
+  const recordRawMode = (...args) => {
+    if (args[0] === false) rawModeOff++;
+  };
+  stdin.setRawMode = recordRawMode;
+
+  await press('o');
+  assert(pickerOpen(), "'o' opens the picker");
+  await press('\u001B'); // esc
+  assert(!pickerOpen() && !aborted, 'esc in the picker closes it without aborting');
+
+  await press('o');
+  await press('\r');
+  assert(!pickerOpen() && !submitted, 'enter in the picker applies the version without submitting');
+  assert(rawModeOff === 0, 'raw mode stays on while the pickers open and close');
+
+  await press('o');
+  await press('\u0003'); // ctrl+c
+  unmount();
+
+  assert(aborted, 'ctrl+c in the picker aborts');
+  assert(!submitted, 'onSubmit is never called on an abort from the picker');
+}
+
 // A package whose audit result arrives before its own suggestions has no dep row
 // yet, so it shows up in the shared "Override to a safe version" section
 // instead. Staging from that row and then letting the suggestions land used to
@@ -957,6 +1012,7 @@ async function main() {
   await testAuditDisabled();
   await testOfflineNotice();
   await testOverrideFlow();
+  await testPickerKeys();
   await testOverridePickerScrolls();
   await testScopedOverrideFlow();
   await testScopedOverrideDisambiguation();

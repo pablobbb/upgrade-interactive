@@ -2,7 +2,8 @@
 
 Status: **built** on `feature/agent-mode` (2026-12-21). The capture replay and
 the repeated agent trial ran the same day (see "Capture replay and agent trials,
-2026-12-21"). Verification step 5, a TUI run by hand, is still to do.
+2026-12-21"). Verification step 5, a TUI run in a real terminal, is covered by
+`test/e2e/tui.test.mjs` (`PLAN_2026-12-22_terminal-e2e.md`).
 Reviewed, and trialled with two agents, on 2026-12-16 (see "Review" and "Agent
 trials"). Where the build differs from the text below:
 - A pin under a `parent@version` key that matches nothing is a separate list,

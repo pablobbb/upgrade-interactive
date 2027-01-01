@@ -23,6 +23,22 @@
   doesn't use, and labelled a moderate axios advisory as high. It is now drawn
   from the live demo's project after the same opening keys, with real
   advisories for axios, vitest and minimist.
+- **An end-to-end suite runs `nui` in a real terminal** (`@microsoft/tui-test`)
+  on CI, on Node 20 and newer. It covers the TUI's keys, what it writes, the
+  install, the exit codes and the terminal it leaves behind, and agent mode run
+  from a terminal, including `o` then Enter writing exactly what `--apply` writes
+  for the same fix.
+
+### Fixed
+
+- **`--apply -` stops reading on Ctrl+Z then Enter on Windows**, as its hint
+  says. A Windows console passes Ctrl+Z through as a character, so the run
+  waited for the plan forever.
+- **Enter submits right after the override picker closes on Windows.** Ink
+  took the console out of raw mode and back between the picker and the list,
+  and the next key was lost, so the list ignored Enter.
+- **Ctrl+C aborts from inside the override picker too**, as Controls says. It
+  did nothing until Esc had closed the picker.
 
 ## 2.4.0 — 2026-12-24
 

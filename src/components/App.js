@@ -376,9 +376,21 @@ export function App({
     [navKeyStr] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
+  // Ctrl+C aborts from anywhere, a picker included. Always active, this handler
+  // also keeps raw mode on for as long as the list is up: Ink turns it off
+  // whenever no useInput is active, and on Windows that switch, between the
+  // list's handler and a picker's, lost the next key.
+  useInput((input, key) => {
+    if (key.ctrl && input === 'c') {
+      onAbort();
+      exit();
+    }
+  });
+
   useInput(
     (input, key) => {
-      if ((key.ctrl && input === 'c') || key.escape) {
+      if (key.ctrl && input === 'c') return; // the handler above's
+      if (key.escape) {
         onAbort();
         exit();
         return;
