@@ -66,7 +66,7 @@ function MajorWarning({ name, version, vuln }) {
         )
       : null,
     key
-      ? e(Text, { dimColor: true, wrap: 'truncate-end' }, `  To leave ${safe === 1 ? 'it' : 'those'} alone, pin "${key}" by hand instead (README, Notes)`)
+      ? e(Text, { dimColor: true, wrap: 'truncate-end' }, `  To leave ${safe === 1 ? 'it' : 'those'} alone, add "${key}": "${version}" to overrides by hand`)
       : null
   );
 }

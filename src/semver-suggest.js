@@ -152,8 +152,7 @@ export async function fetchSuggestions(descriptor, deps = {}) {
   // published under another tag, as electron-builder's `v26` was. yarn offers it
   // anyway. Here it is dropped, because a Latest below the range's own resolution
   // is a downgrade, and bulk `l` would write it. A dist-tag range (`beta`) follows
-  // its tag rather than a version, so it isn't compared. Documented in the
-  // README's Notes.
+  // its tag rather than a version, so it isn't compared.
   if (resolved && latest && semver.valid(latest) && semver.lt(latest, resolved)) latestResolution = null;
 
   /** @type {Suggestion[]} */

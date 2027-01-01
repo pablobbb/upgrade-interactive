@@ -18,6 +18,18 @@
 
 ### Changed
 
+- **The README is shorter.** It explains the `--json` / `--apply` round
+  trip with the fields to edit and a table of exit codes, adds "Why not npm's own
+  commands?", and leaves every plan field, refusal and warning to `nui --help`,
+  which always matches the installed version. Notes is gone: what the picker
+  already says on the row isn't repeated.
+- **The override picker shows the entry to write** when a narrower key would
+  spare already-safe copies: `add "minimatch@>=7": "11.0.4" to overrides by
+  hand`, instead of pointing at the README.
+- `--help` and the npm description credit yarn upgrade-interactive as the
+  inspiration, without comparing the two, and the site no longer mentions it.
+  The npm keywords drop `yarn` and `package-manager`, which suggested support
+  the tool doesn't have, and add workspaces, CI and AI agents.
 - **The README screenshot is a real frame of the TUI.** It used to be put
   together from the components by hand, which listed rows in an order the tool
   doesn't use, and labelled a moderate axios advisory as high. It is now drawn

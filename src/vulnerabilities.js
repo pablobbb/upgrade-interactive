@@ -758,8 +758,7 @@ function markRootFieldRefusal(name, instances, packages) {
 // and cannot give two workspaces *different* versions of the same direct
 // dependency, so when manifests disagree on the declared range there is no
 // pin to offer at all: mergeInstancesByOverrideKey flags that group and
-// `pinConflict` refuses `o` on the row. Documented in the README's Workspaces
-// section.
+// `pinConflict` refuses `o` on the row, which says why.
 //
 // Known limitation: a `file:` local dependency's link target is a lockfile path
 // with no `node_modules/` segment too, so it also lands here as root-like. That
