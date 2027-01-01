@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.4.1 — 2027-01-01
 
 ### Added
 
